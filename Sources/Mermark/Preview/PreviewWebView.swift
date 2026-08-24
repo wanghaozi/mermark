@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import WebKit
+import UniformTypeIdentifiers
 
 struct PreviewWebView: NSViewRepresentable {
     @Binding var markdown: String
@@ -232,15 +233,72 @@ struct PreviewWebView: NSViewRepresentable {
                 return
             }
 
-            if let url = URL(string: href), let scheme = url.scheme, ["http", "https", "mailto"].contains(scheme) {
+            if let url = URL(string: href),
+               let scheme = url.scheme?.lowercased(),
+               ["http", "https", "mailto"].contains(scheme) {
                 NSWorkspace.shared.open(url)
                 return
             }
 
-            guard let baseDirectory = pendingBaseDirectory else { return }
-            let localURL = baseDirectory.appendingPathComponent(href).standardizedFileURL
-            guard localURL.path.hasPrefix(baseDirectory.standardizedFileURL.path) else { return }
-            NSWorkspace.shared.open(localURL)
+            guard let localURL = resolveLocalLink(href) else { return }
+            if isMarkdownFile(localURL) {
+                openInMermark(localURL)
+            } else {
+                NSWorkspace.shared.open(localURL)
+            }
+        }
+
+        private func resolveLocalLink(_ href: String) -> URL? {
+            guard let baseDirectory = pendingBaseDirectory?.standardizedFileURL else { return nil }
+
+            // Markdown references can contain both URL escaping and a fragment
+            // such as "notes.md#heading". Keep the file path usable while still
+            // allowing the target document to be opened in Mermark.
+            let path = href.split(separator: "#", maxSplits: 1).first.map(String.init) ?? href
+            let decodedPath = path.removingPercentEncoding ?? path
+            let localURL = URL(
+                fileURLWithPath: decodedPath,
+                relativeTo: baseDirectory
+            ).standardizedFileURL
+
+            guard localURL.path.hasPrefix(baseDirectory.path) else { return nil }
+            return localURL
+        }
+
+        private func isMarkdownFile(_ url: URL) -> Bool {
+            let pathExtension = url.pathExtension.lowercased()
+            if ["md", "markdown", "mdown", "mkd"].contains(pathExtension) {
+                return true
+            }
+
+            return UTType(filenameExtension: pathExtension)?
+                .conforms(to: .mermarkMarkdown) == true
+        }
+
+        private func openInMermark(_ url: URL) {
+            let applicationURL = Bundle.main.bundleURL
+            guard applicationURL.pathExtension == "app" else {
+                // SwiftPM executables do not have an app bundle to target.
+                // Release builds always have one, so this is only a fallback.
+                NSWorkspace.shared.open(url)
+                return
+            }
+
+            let configuration = NSWorkspace.OpenConfiguration()
+            configuration.activates = true
+
+            Task { @MainActor in
+                do {
+                    _ = try await NSWorkspace.shared.open(
+                        [url],
+                        withApplicationAt: applicationURL,
+                        configuration: configuration
+                    )
+                } catch {
+                    NSLog("Mermark failed to open linked Markdown file: %@", error.localizedDescription)
+                    NSSound.beep()
+                }
+            }
         }
 
         func webView(

@@ -10,11 +10,19 @@ final class PreviewController: ObservableObject {
         self.webView = webView
     }
 
-    func scrollToHeading(title: String) {
+    func scrollToHeading(line: Int, title: String) {
         guard let webView else { return }
-        let data = try? JSONSerialization.data(withJSONObject: title)
+        let payload: [String: Any] = [
+            "line": line,
+            "title": title
+        ]
+        let data = try? JSONSerialization.data(withJSONObject: payload)
         guard let data, let literal = String(data: data, encoding: .utf8) else { return }
-        webView.evaluateJavaScript("window.mermarkScrollToHeading(\(literal))")
+        webView.evaluateJavaScript("window.mermarkScrollToHeading(\(literal))") { _, error in
+            if let error {
+                NSLog("Mermark heading navigation failed: %@", error.localizedDescription)
+            }
+        }
     }
 
     func exportHTML(suggestedName: String) {

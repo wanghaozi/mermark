@@ -29,7 +29,13 @@ Mermark 是一款原生、离线优先的 macOS Markdown 编辑器，以 GitHub 
 ./scripts/build-app.sh
 ```
 
-生成的应用位于 `build/Mermark.app`。构建并直接启动：
+构建会同时生成三种架构的应用和压缩包：
+
+- `build/Mermark-arm64.app` / `build/Mermark-<version>-macos-arm64.zip`
+- `build/Mermark-x86_64.app` / `build/Mermark-<version>-macos-x86_64.zip`
+- `build/Mermark-universal.app` / `build/Mermark-<version>-macos-universal.zip`
+
+其中 `build/Mermark.app` 保留为 Universal 版本，方便现有脚本兼容。构建并直接启动：
 
 ```bash
 ./scripts/run-app.sh

@@ -63,6 +63,28 @@ body {
   scroll-margin-top: 24px;
 }
 
+.markdown-body .navigation-target {
+  animation: mm-heading-pulse 1.05s ease-out;
+}
+
+@keyframes mm-heading-pulse {
+  0% {
+    background: var(--mm-hover);
+    box-shadow: 0 0 0 6px rgb(9 105 218 / 18%);
+  }
+  100% {
+    background: transparent;
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .markdown-body .navigation-target {
+    animation: none;
+    background: var(--mm-hover);
+  }
+}
+
 .markdown-body .anchor {
   float: left;
   width: 20px;

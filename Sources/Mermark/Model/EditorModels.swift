@@ -36,6 +36,12 @@ struct OutlineItem: Identifiable, Equatable {
     let line: Int
 }
 
+struct HeadingNavigationRequest: Identifiable {
+    let id = UUID()
+    let line: Int
+    let title: String
+}
+
 enum MarkdownOutlineParser {
     static func headings(in source: String) -> [OutlineItem] {
         var result: [OutlineItem] = []

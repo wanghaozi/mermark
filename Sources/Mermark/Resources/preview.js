@@ -104,6 +104,10 @@
       const title = inline?.content || '';
       const id = slug(title) || `section-${index}`;
       tokens[index].attrSet('id', id);
+      const sourceLine = Number.isInteger(tokens[index].map?.[0])
+        ? tokens[index].map[0] + 1
+        : null;
+      if (sourceLine) tokens[index].attrSet('data-line', String(sourceLine));
       return `${originalHeadingOpen(tokens, index, options, env, self)}<a class="anchor" href="#${escapeAttribute(id)}" aria-label="链接到 ${escapeAttribute(title)}">#</a>`;
     };
 
@@ -114,7 +118,7 @@
     return DOMPurify.sanitize(html, {
       USE_PROFILES: { html: true },
       ADD_TAGS: ['input'],
-      ADD_ATTR: ['checked', 'disabled', 'type', 'class', 'id', 'aria-label']
+      ADD_ATTR: ['checked', 'disabled', 'type', 'class', 'id', 'aria-label', 'data-line']
     });
   }
 
@@ -624,11 +628,19 @@
     requestRender(payload);
   };
 
-  window.mermarkScrollToHeading = title => {
-    const expected = String(title || '').trim().toLowerCase();
-    const heading = [...article.querySelectorAll('h1, h2, h3, h4, h5, h6')]
-      .find(node => node.textContent.replace(/^#/, '').trim().toLowerCase() === expected);
-    heading?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  window.mermarkScrollToHeading = request => {
+    const line = Number(request?.line);
+    const title = String(request?.title || '').trim().toLowerCase();
+    const headings = [...article.querySelectorAll('h1, h2, h3, h4, h5, h6')];
+    const heading = headings.find(node => Number(node.dataset.line) === line)
+      || headings.find(node => node.textContent.replace(/^#/, '').trim().toLowerCase() === title);
+    if (!heading) return;
+
+    headings.forEach(node => node.classList.remove('navigation-target'));
+    heading.classList.remove('navigation-target');
+    void heading.offsetWidth;
+    heading.classList.add('navigation-target');
+    heading.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
   window.mermarkExportHTML = () => {

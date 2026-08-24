@@ -9,7 +9,9 @@ struct EditorWindow: View {
     @State private var showSidebar = true
     @State private var sidebarSelection = "outline"
     @State private var cursor = CursorPosition()
-    @State private var selectedHeadingLine: Int?
+    @State private var headingNavigationRequest: HeadingNavigationRequest?
+    @State private var selectedHeadingID: String?
+    @State private var hoveredHeadingID: String?
     @StateObject private var previewController = PreviewController()
 
     private var outline: [OutlineItem] {
@@ -113,7 +115,7 @@ struct EditorWindow: View {
             MarkdownEditorView(
                 text: $document.text,
                 cursor: $cursor,
-                scrollToLine: $selectedHeadingLine
+                scrollRequest: $headingNavigationRequest
             )
         }
     }
@@ -162,20 +164,17 @@ struct EditorWindow: View {
                     }
                     .padding()
                 } else {
-                    List(outline) { item in
-                        Button {
-                            selectedHeadingLine = item.line
-                            previewController.scrollToHeading(title: item.title)
-                        } label: {
-                            Text(item.title)
-                                .lineLimit(1)
-                                .padding(.leading, CGFloat(max(0, item.level - 1)) * 10)
-                                .frame(maxWidth: .infinity, alignment: .leading)
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 2) {
+                            ForEach(outline) { item in
+                                outlineRow(item)
+                            }
                         }
-                        .buttonStyle(.plain)
-                        .help("第 \(item.line) 行")
+                        .padding(.vertical, 6)
+                        .padding(.horizontal, 4)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .listStyle(.sidebar)
+                    .scrollIndicators(.automatic)
                 }
             } else {
                 VStack(alignment: .leading, spacing: 12) {
@@ -221,6 +220,64 @@ struct EditorWindow: View {
         .padding(.horizontal, 10)
         .frame(height: 27)
         .background(.bar)
+    }
+
+    private func requestHeadingNavigation(to item: OutlineItem) {
+        let request = HeadingNavigationRequest(line: item.line, title: item.title)
+        withAnimation(.easeInOut(duration: 0.16)) {
+            selectedHeadingID = item.id
+        }
+        DispatchQueue.main.async {
+            headingNavigationRequest = request
+            previewController.scrollToHeading(line: item.line, title: item.title)
+        }
+    }
+
+    private func outlineRow(_ item: OutlineItem) -> some View {
+        let isSelected = selectedHeadingID == item.id
+        let isHovered = hoveredHeadingID == item.id
+        let indentation = CGFloat(max(0, item.level - 1)) * 10 + 5
+
+        return Button {
+            requestHeadingNavigation(to: item)
+        } label: {
+            HStack(spacing: 8) {
+                Capsule()
+                    .fill(isSelected ? Color.accentColor : Color.clear)
+                    .frame(width: 3)
+
+                Text(item.title)
+                    .font(.system(size: 13, weight: isSelected ? .medium : .regular))
+                    .foregroundStyle(isSelected ? .primary : .secondary)
+                    .lineLimit(1)
+
+                Spacer(minLength: 0)
+            }
+            .padding(.vertical, 5)
+            .padding(.leading, indentation)
+            .padding(.trailing, 8)
+            .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 5)
+                    .fill(
+                        isSelected
+                            ? Color.accentColor.opacity(0.14)
+                            : isHovered
+                                ? Color.primary.opacity(0.06)
+                                : Color.clear
+                    )
+            )
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+        .buttonStyle(.plain)
+        .help("第 \(item.line) 行")
+        .onHover { isHovering in
+            hoveredHeadingID = isHovering ? item.id : nil
+        }
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .animation(.easeInOut(duration: 0.16), value: selectedHeadingID)
+        .animation(.easeInOut(duration: 0.12), value: hoveredHeadingID)
     }
 
     private func paneHeader(_ title: String, trailing: String) -> some View {

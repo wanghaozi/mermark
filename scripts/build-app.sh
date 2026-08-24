@@ -5,10 +5,16 @@ SCRIPT_DIR="${0:A:h}"
 PROJECT_DIR="${SCRIPT_DIR:h}"
 OUTPUT_DIR="${PROJECT_DIR}/build"
 APP_DIR="${OUTPUT_DIR}/Mermark.app"
+ARM_APP_DIR="${OUTPUT_DIR}/Mermark-arm64.app"
+INTEL_APP_DIR="${OUTPUT_DIR}/Mermark-x86_64.app"
+UNIVERSAL_APP_DIR="${OUTPUT_DIR}/Mermark-universal.app"
 
 cd "${PROJECT_DIR}"
 
+APP_VERSION="$(plutil -extract CFBundleShortVersionString raw -o - "${PROJECT_DIR}/App/Info.plist")"
 MODULE_CACHE_DIR="${PROJECT_DIR}/.build/module-cache"
+ARM_BUILD_DIR="${PROJECT_DIR}/.build/arm64"
+INTEL_BUILD_DIR="${PROJECT_DIR}/.build/x86_64"
 mkdir -p "${MODULE_CACHE_DIR}"
 
 # Some standalone Command Line Tools releases expose a newer compiler next to
@@ -28,36 +34,80 @@ SWIFT_ENV=(
   "SWIFTPM_MODULECACHE_OVERRIDE=${MODULE_CACHE_DIR}"
 )
 
-echo "Building Mermark (release)…"
-"${SWIFT_ENV[@]}" swift build -c release --product Mermark --disable-sandbox
-BIN_DIR="$("${SWIFT_ENV[@]}" swift build -c release --show-bin-path --disable-sandbox)"
+echo "Building Mermark (release, arm64)…"
+"${SWIFT_ENV[@]}" swift build \
+  -c release \
+  --product Mermark \
+  --disable-sandbox \
+  --triple arm64-apple-macosx13.0 \
+  --build-path "${ARM_BUILD_DIR}"
 
-if [[ ! -x "${BIN_DIR}/Mermark" ]]; then
-  echo "Build succeeded but the Mermark executable was not found." >&2
+echo "Building Mermark (release, x86_64)…"
+"${SWIFT_ENV[@]}" swift build \
+  -c release \
+  --product Mermark \
+  --disable-sandbox \
+  --triple x86_64-apple-macosx13.0 \
+  --build-path "${INTEL_BUILD_DIR}"
+
+ARM_BIN_DIR="$("${SWIFT_ENV[@]}" swift build -c release --show-bin-path --disable-sandbox --triple arm64-apple-macosx13.0 --build-path "${ARM_BUILD_DIR}")"
+INTEL_BIN_DIR="$("${SWIFT_ENV[@]}" swift build -c release --show-bin-path --disable-sandbox --triple x86_64-apple-macosx13.0 --build-path "${INTEL_BUILD_DIR}")"
+
+if [[ ! -x "${ARM_BIN_DIR}/Mermark" || ! -x "${INTEL_BIN_DIR}/Mermark" ]]; then
+  echo "Build succeeded but an architecture-specific Mermark executable was not found." >&2
   exit 1
 fi
 
-rm -rf "${APP_DIR}"
-mkdir -p "${APP_DIR}/Contents/MacOS" "${APP_DIR}/Contents/Resources"
+UNIVERSAL_BINARY="${PROJECT_DIR}/.build/Mermark-universal"
+lipo -create \
+  "${ARM_BIN_DIR}/Mermark" \
+  "${INTEL_BIN_DIR}/Mermark" \
+  -output "${UNIVERSAL_BINARY}"
 
-cp "${BIN_DIR}/Mermark" "${APP_DIR}/Contents/MacOS/Mermark"
-cp "${PROJECT_DIR}/App/Info.plist" "${APP_DIR}/Contents/Info.plist"
-if [[ -f "${PROJECT_DIR}/App/AppIcon.icns" ]]; then
-  cp "${PROJECT_DIR}/App/AppIcon.icns" "${APP_DIR}/Contents/Resources/AppIcon.icns"
-fi
-
-RESOURCE_BUNDLE="${BIN_DIR}/Mermark_Mermark.bundle"
+RESOURCE_BUNDLE="${ARM_BIN_DIR}/Mermark_Mermark.bundle"
 if [[ ! -d "${RESOURCE_BUNDLE}" ]]; then
   echo "Missing SwiftPM resource bundle at ${RESOURCE_BUNDLE}" >&2
   exit 1
 fi
 
-cp -R "${RESOURCE_BUNDLE}" "${APP_DIR}/Contents/Resources/Mermark_Mermark.bundle"
+build_app() {
+  local output_app="$1"
+  local executable="$2"
 
-chmod +x "${APP_DIR}/Contents/MacOS/Mermark"
+  rm -rf "${output_app}"
+  mkdir -p "${output_app}/Contents/MacOS" "${output_app}/Contents/Resources"
 
-if command -v codesign >/dev/null 2>&1; then
-  codesign --force --deep --sign - "${APP_DIR}" >/dev/null
-fi
+  cp "${executable}" "${output_app}/Contents/MacOS/Mermark"
+  cp "${PROJECT_DIR}/App/Info.plist" "${output_app}/Contents/Info.plist"
+  if [[ -f "${PROJECT_DIR}/App/AppIcon.icns" ]]; then
+    cp "${PROJECT_DIR}/App/AppIcon.icns" "${output_app}/Contents/Resources/AppIcon.icns"
+  fi
+  cp -R "${RESOURCE_BUNDLE}" "${output_app}/Contents/Resources/Mermark_Mermark.bundle"
+  chmod +x "${output_app}/Contents/MacOS/Mermark"
 
-echo "Created ${APP_DIR}"
+  if command -v codesign >/dev/null 2>&1; then
+    codesign --force --deep --sign - "${output_app}" >/dev/null
+  fi
+}
+
+build_app "${ARM_APP_DIR}" "${ARM_BIN_DIR}/Mermark"
+build_app "${INTEL_APP_DIR}" "${INTEL_BIN_DIR}/Mermark"
+build_app "${APP_DIR}" "${UNIVERSAL_BINARY}"
+
+rm -rf "${UNIVERSAL_APP_DIR}"
+cp -R "${APP_DIR}" "${UNIVERSAL_APP_DIR}"
+
+ARM_ZIP="${OUTPUT_DIR}/Mermark-${APP_VERSION}-macos-arm64.zip"
+INTEL_ZIP="${OUTPUT_DIR}/Mermark-${APP_VERSION}-macos-x86_64.zip"
+UNIVERSAL_ZIP="${OUTPUT_DIR}/Mermark-${APP_VERSION}-macos-universal.zip"
+rm -f "${ARM_ZIP}" "${INTEL_ZIP}" "${UNIVERSAL_ZIP}"
+ditto -c -k --sequesterRsrc --keepParent "${ARM_APP_DIR}" "${ARM_ZIP}"
+ditto -c -k --sequesterRsrc --keepParent "${INTEL_APP_DIR}" "${INTEL_ZIP}"
+ditto -c -k --sequesterRsrc --keepParent "${UNIVERSAL_APP_DIR}" "${UNIVERSAL_ZIP}"
+
+echo "Created ${ARM_APP_DIR}"
+echo "Created ${INTEL_APP_DIR}"
+echo "Created ${UNIVERSAL_APP_DIR}"
+echo "Created ${ARM_ZIP}"
+echo "Created ${INTEL_ZIP}"
+echo "Created ${UNIVERSAL_ZIP}"

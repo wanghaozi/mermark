@@ -4,7 +4,7 @@ import SwiftUI
 struct MarkdownEditorView: NSViewRepresentable {
     @Binding var text: String
     @Binding var cursor: CursorPosition
-    @Binding var scrollToLine: Int?
+    @Binding var scrollRequest: HeadingNavigationRequest?
 
     func makeCoordinator() -> Coordinator {
         Coordinator(parent: self)
@@ -76,11 +76,10 @@ struct MarkdownEditorView: NSViewRepresentable {
             MarkdownSyntaxHighlighter.apply(to: textView)
         }
 
-        if let line = scrollToLine {
-            context.coordinator.scroll(toLine: line)
-            DispatchQueue.main.async {
-                scrollToLine = nil
-            }
+        if let request = scrollRequest,
+           request.id != context.coordinator.lastHandledRequestID {
+            context.coordinator.lastHandledRequestID = request.id
+            context.coordinator.scroll(toLine: request.line)
         }
     }
 
@@ -89,6 +88,7 @@ struct MarkdownEditorView: NSViewRepresentable {
         var parent: MarkdownEditorView
         weak var textView: NSTextView?
         private var highlightWorkItem: DispatchWorkItem?
+        var lastHandledRequestID: UUID?
 
         init(parent: MarkdownEditorView) {
             self.parent = parent
@@ -136,9 +136,62 @@ struct MarkdownEditorView: NSViewRepresentable {
             }
 
             let safeIndex = min(index, string.length)
+            let lineRange = string.lineRange(for: NSRange(location: safeIndex, length: 0))
             textView.setSelectedRange(NSRange(location: safeIndex, length: 0))
-            textView.scrollRangeToVisible(NSRange(location: safeIndex, length: 0))
-            textView.window?.makeFirstResponder(textView)
+
+            // Match the preview's `scroll-margin-top`: place the source line
+            // near the top of the editor instead of merely making it visible.
+            if let textContainer = textView.textContainer,
+               let layoutManager = textView.layoutManager,
+               let scrollView = textView.enclosingScrollView {
+                layoutManager.ensureLayout(for: textContainer)
+                let glyphRange = layoutManager.glyphRange(
+                    forCharacterRange: lineRange,
+                    actualCharacterRange: nil
+                )
+                let lineRect = layoutManager.boundingRect(
+                    forGlyphRange: glyphRange,
+                    in: textContainer
+                )
+                let documentLineY = lineRect.minY + textView.textContainerOrigin.y
+                let clipView = scrollView.contentView
+                let topPadding: CGFloat = 24
+                let requiredDocumentHeight =
+                    documentLineY - topPadding + clipView.bounds.height
+                if requiredDocumentHeight > textView.bounds.height {
+                    // The preview has bottom padding, so even its last
+                    // heading can reach the same top position. Keep enough
+                    // blank editor space to make that possible here too.
+                    let expandedHeight = ceil(requiredDocumentHeight)
+                    textView.minSize = NSSize(width: 0, height: expandedHeight)
+                    textView.setFrameSize(
+                        NSSize(width: textView.frame.width, height: expandedHeight)
+                    )
+                }
+                let maximumY = max(0, textView.bounds.height - clipView.bounds.height)
+                let targetY = min(
+                    max(0, documentLineY - topPadding),
+                    maximumY
+                )
+                let targetOrigin = NSPoint(
+                    x: clipView.bounds.origin.x,
+                    y: targetY
+                )
+
+                NSAnimationContext.runAnimationGroup { context in
+                    context.duration = 0.18
+                    context.timingFunction = CAMediaTimingFunction(
+                        name: .easeInEaseOut
+                    )
+                    clipView.animator().setBoundsOrigin(targetOrigin)
+                }
+            } else {
+                textView.scrollRangeToVisible(lineRange)
+            }
+
+            // Give the source heading the same momentary visual emphasis as
+            // the selected outline row, without leaving text selected.
+            textView.showFindIndicator(for: lineRange)
             updateCursor()
         }
     }
