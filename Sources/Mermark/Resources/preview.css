@@ -1,5 +1,6 @@
 :root {
   color-scheme: light dark;
+  --mm-editor-font-size: 16px;
   --mm-canvas: #ffffff;
   --mm-border: #d0d7de;
   --mm-muted: #656d76;
@@ -39,6 +40,7 @@ body {
 body {
   overflow-wrap: anywhere;
   -webkit-font-smoothing: antialiased;
+  font-size: var(--mm-editor-font-size);
 }
 
 #preview-shell {

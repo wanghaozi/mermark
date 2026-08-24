@@ -4,6 +4,7 @@ import SwiftUI
 struct EditorWindow: View {
     @Binding var document: MarkdownDocument
     let fileURL: URL?
+    @ObservedObject var fontManager: FontManager
 
     @State private var viewMode: EditorViewMode = .split
     @State private var showSidebar = true
@@ -115,7 +116,8 @@ struct EditorWindow: View {
             MarkdownEditorView(
                 text: $document.text,
                 cursor: $cursor,
-                scrollRequest: $headingNavigationRequest
+                scrollRequest: $headingNavigationRequest,
+                fontSize: fontManager.editorFontSize
             )
         }
     }
@@ -126,6 +128,7 @@ struct EditorWindow: View {
             PreviewWebView(
                 markdown: $document.text,
                 baseDirectory: baseDirectory,
+                fontSize: fontManager.editorFontSize,
                 controller: previewController
             )
             // FileDocument is created with an empty placeholder before the

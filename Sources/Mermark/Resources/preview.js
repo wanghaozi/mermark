@@ -683,6 +683,21 @@
 </html>`;
   };
 
+
+  let currentFontSize = 16;
+
+  function applyFontSizeToPreview(size) {
+    const px = Math.max(8, Math.min(48, Number(size) || 16));
+    currentFontSize = px;
+    const root = document.documentElement;
+    root.style.setProperty('--mm-editor-font-size', px + 'px');
+    document.documentElement.style.fontSize = px + 'px';
+  }
+
+  window.mermarkSetFontSize = size => {
+    applyFontSizeToPreview(size);
+  };
+
   media.addEventListener('change', () => {
     completedRenderSignature = '';
     requestRender(currentPayload);
