@@ -10,6 +10,30 @@ final class PreviewController: ObservableObject {
         self.webView = webView
     }
 
+    func detach(_ webView: WKWebView) {
+        if self.webView === webView {
+            self.webView = nil
+        }
+    }
+
+    func showFind() {
+        guard let webView else { return }
+        webView.window?.makeFirstResponder(webView)
+        webView.evaluateJavaScript("window.mermarkShowFind?.()") { _, error in
+            if let error {
+                NSLog("Mermark preview find bar failed: %@", error.localizedDescription)
+            }
+        }
+    }
+
+    func findNext() {
+        webView?.evaluateJavaScript("window.mermarkFindNext?.()")
+    }
+
+    func findPrevious() {
+        webView?.evaluateJavaScript("window.mermarkFindPrevious?.()")
+    }
+
     func scrollToHeading(line: Int, title: String) {
         guard let webView else { return }
         let payload: [String: Any] = [

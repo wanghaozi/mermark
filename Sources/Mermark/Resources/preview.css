@@ -1,6 +1,6 @@
 :root {
   color-scheme: light dark;
-  --mm-editor-font-size: 16px;
+  --mm-editor-font-size: 13px;
   --mm-canvas: #ffffff;
   --mm-border: #d0d7de;
   --mm-muted: #656d76;
@@ -52,9 +52,132 @@ body {
   max-width: 980px;
   margin: 0 auto;
   padding: 32px 38px 64px;
+  /* GitHub's stylesheet sets a fixed 16px here. Keep the app's font-size
+     setting on the Markdown content instead of changing the document root,
+     which would also scale rem-based spacing. */
+  font-size: var(--mm-editor-font-size);
 }
 
 .markdown-body:focus { outline: none; }
+
+.mermark-find-bar {
+  position: fixed;
+  top: 14px;
+  right: 18px;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  max-width: calc(100vw - 36px);
+  padding: 6px;
+  border: 1px solid var(--mm-border);
+  border-radius: 8px;
+  background: var(--mm-overlay);
+  box-shadow: 0 5px 18px var(--mm-shadow);
+  color: var(--mm-muted);
+  font: 12px/1.2 -apple-system, BlinkMacSystemFont, sans-serif;
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+}
+
+.mermark-find-bar[hidden] { display: none; }
+
+.find-field {
+  display: flex;
+  align-items: center;
+  min-width: 190px;
+  height: 28px;
+  padding: 0 7px;
+  border: 1px solid var(--mm-border);
+  border-radius: 5px;
+  background: var(--mm-canvas);
+}
+
+.find-icon {
+  margin-right: 5px;
+  color: var(--mm-muted);
+  font-size: 17px;
+  line-height: 1;
+}
+
+.find-field input {
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+
+.find-field input::-webkit-search-cancel-button { cursor: pointer; }
+
+.find-status {
+  min-width: 42px;
+  padding: 0 3px;
+  color: var(--mm-muted);
+  text-align: center;
+  white-space: nowrap;
+}
+
+.find-status.has-error { color: var(--mm-danger); }
+
+.mermark-find-bar button {
+  appearance: none;
+  min-width: 28px;
+  height: 28px;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--mm-muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+.mermark-find-bar button:hover,
+.mermark-find-bar button:focus-visible,
+.mermark-find-bar button[aria-pressed="true"] {
+  border-color: var(--mm-border);
+  background: var(--mm-hover);
+  color: inherit;
+  outline: none;
+}
+
+.mermark-find-bar button:disabled {
+  cursor: default;
+  opacity: .42;
+}
+
+.mermark-find-bar .find-option {
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.mermark-find-bar .find-close {
+  font-size: 19px;
+  font-weight: 300;
+  line-height: 1;
+}
+
+.mermark-find-match {
+  border-radius: 2px;
+  background: #ffe08a;
+  color: inherit;
+}
+
+.mermark-find-match.mermark-find-active {
+  background: #ffad1f;
+  box-shadow: 0 0 0 2px rgb(255 173 31 / 35%);
+}
+
+@media (prefers-color-scheme: dark) {
+  .mermark-find-match { background: #5f4b16; }
+  .mermark-find-match.mermark-find-active {
+    background: #9a6b00;
+    box-shadow: 0 0 0 2px rgb(255 194 61 / 40%);
+  }
+}
 
 .markdown-body h1,
 .markdown-body h2,
