@@ -10,6 +10,27 @@
   <title>Mermark Preview</title>
 </head>
 <body>
+  <div id="find-bar" class="mermark-find-bar" hidden role="search" aria-label="页面内查找">
+    <div class="find-field">
+      <span class="find-icon" aria-hidden="true">⌕</span>
+      <input
+        id="find-input"
+        type="search"
+        placeholder="查找内容"
+        aria-label="查找内容"
+        autocomplete="off"
+        autocapitalize="off"
+        spellcheck="false"
+      >
+    </div>
+    <span id="find-status" class="find-status" role="status" aria-live="polite"></span>
+    <button id="find-previous" type="button" aria-label="上一个匹配" title="上一个匹配（Shift + Enter）">↑</button>
+    <button id="find-next" type="button" aria-label="下一个匹配" title="下一个匹配（Enter）">↓</button>
+    <button id="find-case" class="find-option" type="button" aria-pressed="false" aria-label="区分大小写" title="区分大小写">Aa</button>
+    <button id="find-regex" class="find-option" type="button" aria-pressed="false" aria-label="使用正则表达式" title="使用正则表达式">.*</button>
+    <button id="find-close" class="find-close" type="button" aria-label="关闭查找" title="关闭（Esc）">×</button>
+  </div>
+
   <main id="preview-shell">
     <article id="markdown-body" class="markdown-body" aria-live="polite"></article>
     <div id="empty-state" hidden>

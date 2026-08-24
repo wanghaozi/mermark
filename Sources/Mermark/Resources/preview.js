@@ -3,6 +3,14 @@
 
   const article = document.getElementById('markdown-body');
   const emptyState = document.getElementById('empty-state');
+  const findBar = document.getElementById('find-bar');
+  const findInput = document.getElementById('find-input');
+  const findStatus = document.getElementById('find-status');
+  const findPreviousButton = document.getElementById('find-previous');
+  const findNextButton = document.getElementById('find-next');
+  const findCaseButton = document.getElementById('find-case');
+  const findRegexButton = document.getElementById('find-regex');
+  const findCloseButton = document.getElementById('find-close');
   const nativeBridge = window.webkit?.messageHandlers?.mermark;
   const media = window.matchMedia('(prefers-color-scheme: dark)');
   let currentPayload = { markdown: '', baseDirectory: '' };
@@ -13,6 +21,14 @@
   let activeRenderSignature = '';
   let completedRenderSignature = '';
   let renderDrainPromise = null;
+  let findCaseSensitive = false;
+  let findRegexEnabled = false;
+  let findMatches = [];
+  let activeFindIndex = -1;
+  let findError = '';
+  let findResultsTruncated = false;
+
+  const maxFindResults = 5000;
 
   const diagramIcons = {
     expand: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.75 6V2.75H6M10 2.75h3.25V6M13.25 10v3.25H10M6 13.25H2.75V10"/></svg>',
@@ -33,6 +49,253 @@
       .replaceAll('<', '&lt;')
       .replaceAll('>', '&gt;');
   }
+
+  function escapeRegExp(value) {
+    return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+
+  function clearFindHighlights() {
+    article.querySelectorAll('mark.mermark-find-match').forEach(mark => {
+      mark.replaceWith(document.createTextNode(mark.textContent || ''));
+    });
+    article.normalize();
+  }
+
+  function findTextNodes() {
+    const nodes = [];
+    const walker = document.createTreeWalker(article, NodeFilter.SHOW_TEXT, {
+      acceptNode(node) {
+        const parent = node.parentElement;
+        if (!node.nodeValue
+            || !parent
+            || parent.closest('script, style, svg, .diagram-tools, .diagram-navigation, .diagram-interaction-hint')) {
+          return NodeFilter.FILTER_REJECT;
+        }
+        return NodeFilter.FILTER_ACCEPT;
+      }
+    });
+
+    let offset = 0;
+    while (walker.nextNode()) {
+      const node = walker.currentNode;
+      const text = node.nodeValue || '';
+      nodes.push({ node, text, start: offset, end: offset + text.length });
+      offset += text.length;
+    }
+    return { nodes, text: nodes.map(entry => entry.text).join('') };
+  }
+
+  function advanceRegexAfterEmptyMatch(regex, text, index) {
+    const codePoint = text.codePointAt(index);
+    regex.lastIndex = index + (codePoint > 0xffff ? 2 : 1);
+  }
+
+  function searchFindText(text, query) {
+    const source = findRegexEnabled ? query : escapeRegExp(query);
+    const flags = `gu${findCaseSensitive ? '' : 'i'}`;
+    const regex = new RegExp(source, flags);
+    const matches = [];
+    let match;
+
+    while ((match = regex.exec(text)) !== null) {
+      matches.push({
+        start: match.index,
+        end: match.index + match[0].length
+      });
+      if (match[0].length === 0) {
+        advanceRegexAfterEmptyMatch(regex, text, match.index);
+      }
+      if (matches.length >= maxFindResults) {
+        findResultsTruncated = regex.exec(text) !== null;
+        break;
+      }
+    }
+    return matches;
+  }
+
+  function highlightFindMatches(nodes, matches) {
+    let matchOffset = 0;
+    nodes.forEach(entry => {
+      while (matchOffset < matches.length && matches[matchOffset].end <= entry.start) {
+        matchOffset += 1;
+      }
+      const overlapping = [];
+      for (let index = matchOffset; index < matches.length; index += 1) {
+        const match = matches[index];
+        if (match.start >= entry.end) break;
+        if (match.end > entry.start) overlapping.push({ match, index });
+      }
+      if (overlapping.length === 0) return;
+
+      const fragment = document.createDocumentFragment();
+      let cursor = 0;
+      for (const { match, index } of overlapping) {
+        const start = Math.max(match.start, entry.start) - entry.start;
+        const end = Math.min(match.end, entry.end) - entry.start;
+        if (end <= start) continue;
+
+        if (start > cursor) {
+          fragment.append(document.createTextNode(entry.text.slice(cursor, start)));
+        }
+        const mark = document.createElement('mark');
+        mark.className = 'mermark-find-match';
+        mark.dataset.findIndex = String(index);
+        mark.textContent = entry.text.slice(start, end);
+        fragment.append(mark);
+        cursor = end;
+      }
+      if (cursor < entry.text.length) {
+        fragment.append(document.createTextNode(entry.text.slice(cursor)));
+      }
+      entry.node.parentNode?.replaceChild(fragment, entry.node);
+    });
+  }
+
+  function updateFindStatus() {
+    if (!findStatus) return;
+    const query = findInput.value;
+    if (findError) {
+      findStatus.textContent = findError;
+      findStatus.classList.add('has-error');
+    } else if (!query) {
+      findStatus.textContent = '';
+      findStatus.classList.remove('has-error');
+    } else if (findMatches.length === 0) {
+      findStatus.textContent = '无结果';
+      findStatus.classList.remove('has-error');
+    } else {
+      const suffix = findResultsTruncated ? '+' : '';
+      findStatus.textContent = `${activeFindIndex + 1}/${findMatches.length}${suffix}`;
+      findStatus.classList.remove('has-error');
+    }
+    findPreviousButton.disabled = findMatches.length === 0;
+    findNextButton.disabled = findMatches.length === 0;
+  }
+
+  function setActiveFindMatch(index, shouldScroll = true) {
+    article.querySelectorAll('mark.mermark-find-active').forEach(mark => {
+      mark.classList.remove('mermark-find-active');
+    });
+    activeFindIndex = index;
+    const activeMarks = [...article.querySelectorAll('mark.mermark-find-match')]
+      .filter(mark => Number(mark.dataset.findIndex) === index);
+    activeMarks.forEach(mark => mark.classList.add('mermark-find-active'));
+    if (shouldScroll) {
+      activeMarks[0]?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+    updateFindStatus();
+  }
+
+  function refreshFind(resetIndex = true) {
+    const previousIndex = activeFindIndex;
+    clearFindHighlights();
+    findMatches = [];
+    findError = '';
+    findResultsTruncated = false;
+    activeFindIndex = -1;
+
+    const query = findInput.value;
+    if (!query || article.hidden) {
+      updateFindStatus();
+      return;
+    }
+
+    const { nodes, text } = findTextNodes();
+    try {
+      findMatches = searchFindText(text, query);
+    } catch (error) {
+      findError = findRegexEnabled ? '正则表达式无效' : String(error.message || error);
+      updateFindStatus();
+      return;
+    }
+
+    highlightFindMatches(nodes, findMatches);
+    if (findMatches.length > 0) {
+      const nextIndex = resetIndex
+        ? 0
+        : Math.min(Math.max(previousIndex, 0), findMatches.length - 1);
+      setActiveFindMatch(nextIndex, true);
+    } else {
+      updateFindStatus();
+    }
+  }
+
+  function stepFind(direction) {
+    if (findMatches.length === 0) return;
+    const nextIndex = activeFindIndex < 0
+      ? 0
+      : (activeFindIndex + direction + findMatches.length) % findMatches.length;
+    setActiveFindMatch(nextIndex);
+  }
+
+  function showFindBar() {
+    const wasHidden = findBar.hidden;
+    findBar.hidden = false;
+    if (wasHidden && !findInput.value) {
+      const selection = window.getSelection()?.toString().trim() || '';
+      if (selection && selection.length <= 200) findInput.value = selection;
+    }
+    refreshFind();
+    findInput.focus({ preventScroll: true });
+    findInput.select();
+  }
+
+  function hideFindBar() {
+    findBar.hidden = true;
+    clearFindHighlights();
+    findMatches = [];
+    activeFindIndex = -1;
+    findError = '';
+    findResultsTruncated = false;
+    updateFindStatus();
+  }
+
+  findInput.addEventListener('input', () => refreshFind());
+  findInput.addEventListener('keydown', event => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      stepFind(event.shiftKey ? -1 : 1);
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      hideFindBar();
+    }
+  });
+  findPreviousButton.addEventListener('click', () => stepFind(-1));
+  findNextButton.addEventListener('click', () => stepFind(1));
+  findCaseButton.addEventListener('click', () => {
+    findCaseSensitive = !findCaseSensitive;
+    findCaseButton.setAttribute('aria-pressed', String(findCaseSensitive));
+    refreshFind();
+  });
+  findRegexButton.addEventListener('click', () => {
+    findRegexEnabled = !findRegexEnabled;
+    findRegexButton.setAttribute('aria-pressed', String(findRegexEnabled));
+    refreshFind();
+  });
+  findCloseButton.addEventListener('click', hideFindBar);
+
+  document.addEventListener('keydown', event => {
+    const key = event.key.toLowerCase();
+    if ((event.metaKey || event.ctrlKey) && key === 'f') {
+      event.preventDefault();
+      showFindBar();
+      return;
+    }
+    if ((event.metaKey || event.ctrlKey) && key === 'g' && !findBar.hidden) {
+      event.preventDefault();
+      stepFind(event.shiftKey ? -1 : 1);
+      return;
+    }
+    if (event.key === 'Escape' && !findBar.hidden) {
+      event.preventDefault();
+      hideFindBar();
+    }
+  });
+
+  window.mermarkShowFind = showFindBar;
+  window.mermarkHideFind = hideFindBar;
+  window.mermarkFindNext = () => stepFind(1);
+  window.mermarkFindPrevious = () => stepFind(-1);
 
   function createSlugger() {
     const occurrences = new Map();
@@ -534,6 +797,7 @@
 
   async function render(payload) {
     disposeDiagramInteractions();
+    clearFindHighlights();
     currentPayload = {
       markdown: String(payload?.markdown || ''),
       baseDirectory: String(payload?.baseDirectory || '')
@@ -544,6 +808,7 @@
       article.replaceChildren();
       article.hidden = true;
       emptyState.hidden = false;
+      refreshFind();
       return;
     }
 
@@ -556,6 +821,7 @@
     rewriteRelativeResources();
     await new Promise(resolve => requestAnimationFrame(resolve));
     await renderMermaidBlocks();
+    if (!findBar.hidden && findInput.value) refreshFind();
   }
 
   function normalizedPayload(payload) {
@@ -645,6 +911,9 @@
 
   window.mermarkExportHTML = () => {
     const clone = article.cloneNode(true);
+    clone.querySelectorAll('mark.mermark-find-match').forEach(mark => {
+      mark.replaceWith(document.createTextNode(mark.textContent || ''));
+    });
     clone.querySelectorAll('.diagram-tools, .diagram-navigation, .diagram-interaction-hint')
       .forEach(node => node.remove());
     clone.querySelectorAll('.diagram-viewport').forEach(stage => {
@@ -684,14 +953,12 @@
   };
 
 
-  let currentFontSize = 16;
-
   function applyFontSizeToPreview(size) {
-    const px = Math.max(8, Math.min(48, Number(size) || 16));
-    currentFontSize = px;
-    const root = document.documentElement;
-    root.style.setProperty('--mm-editor-font-size', px + 'px');
-    document.documentElement.style.fontSize = px + 'px';
+    const px = Math.max(8, Math.min(32, Number(size) || 13));
+    // Apply the size to the Markdown container itself. Changing the document
+    // root would also resize every rem-based margin and padding in the
+    // GitHub stylesheet while leaving its fixed article font-size unchanged.
+    article.style.fontSize = px + 'px';
   }
 
   window.mermarkSetFontSize = size => {

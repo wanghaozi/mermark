@@ -20,7 +20,8 @@ struct PreviewWebView: NSViewRepresentable {
         configuration.setURLSchemeHandler(context.coordinator.resourceHandler, forURLScheme: "mermark-resource")
         configuration.userContentController.add(context.coordinator, name: "mermark")
 
-        let webView = WKWebView(frame: .zero, configuration: configuration)
+        let webView = MermarkPreviewWebView(frame: .zero, configuration: configuration)
+        webView.findController = controller
         webView.navigationDelegate = context.coordinator
         webView.setValue(false, forKey: "drawsBackground")
         context.coordinator.webView = webView
@@ -69,6 +70,7 @@ struct PreviewWebView: NSViewRepresentable {
 
     static func dismantleNSView(_ webView: WKWebView, coordinator: Coordinator) {
         coordinator.renderWorkItem?.cancel()
+        coordinator.controller.detach(webView)
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "mermark")
         webView.navigationDelegate = nil
     }
@@ -341,5 +343,27 @@ struct PreviewWebView: NSViewRepresentable {
             }
             decisionHandler(.allow)
         }
+    }
+}
+
+private final class MermarkPreviewWebView: WKWebView {
+    weak var findController: PreviewController?
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        let key = event.charactersIgnoringModifiers?.lowercased()
+        if modifiers.contains(.command), key == "f" {
+            findController?.showFind()
+            return true
+        }
+        if modifiers.contains(.command), key == "g" {
+            if modifiers.contains(.shift) {
+                findController?.findPrevious()
+            } else {
+                findController?.findNext()
+            }
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
     }
 }

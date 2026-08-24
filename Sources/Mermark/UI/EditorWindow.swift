@@ -5,6 +5,7 @@ struct EditorWindow: View {
     @Binding var document: MarkdownDocument
     let fileURL: URL?
     @ObservedObject var fontManager: FontManager
+    @ObservedObject var recentDocuments: RecentDocumentsStore
 
     @EnvironmentObject private var layoutStore: WindowLayoutStore
     @State private var cursor = CursorPosition()
@@ -30,6 +31,24 @@ struct EditorWindow: View {
     }
 
     var body: some View {
+        editorInterface
+        .frame(minWidth: 760, minHeight: 520)
+        .background {
+            WindowAccessor { window in
+                guard let window else { return }
+                WindowLayoutStore.shared.applyLastLayoutToWindow(window)
+            }
+        }
+        .navigationTitle(fileName)
+        .onAppear {
+            rememberFileIfNeeded()
+        }
+        .onChange(of: fileURL) { _ in
+            rememberFileIfNeeded()
+        }
+    }
+
+    private var editorInterface: some View {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
                 if layoutStore.showSidebar {
@@ -44,14 +63,6 @@ struct EditorWindow: View {
             Divider()
             statusBar
         }
-        .frame(minWidth: 760, minHeight: 520)
-        .background {
-            WindowAccessor { window in
-                guard let window else { return }
-                WindowLayoutStore.shared.applyLastLayoutToWindow(window)
-            }
-        }
-        .navigationTitle(fileName)
         .toolbar {
             ToolbarItemGroup(placement: .navigation) {
                 Button {
@@ -83,6 +94,15 @@ struct EditorWindow: View {
                 .pickerStyle(.segmented)
                 .frame(width: 126)
 
+                if layoutStore.viewMode != .editor {
+                    Button {
+                        previewController.showFind()
+                    } label: {
+                        Label("查找", systemImage: "magnifyingglass")
+                    }
+                    .help("在预览页查找（⌘F）")
+                }
+
                 Menu {
                     Button("导出 HTML…") {
                         previewController.exportHTML(suggestedName: exportBaseName)
@@ -95,6 +115,11 @@ struct EditorWindow: View {
                 }
             }
         }
+    }
+
+    private func rememberFileIfNeeded() {
+        guard let fileURL else { return }
+        recentDocuments.record(url: fileURL)
     }
 
     @ViewBuilder
