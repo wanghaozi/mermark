@@ -1,0 +1,260 @@
+import AppKit
+import SwiftUI
+import WebKit
+
+struct PreviewWebView: NSViewRepresentable {
+    @Binding var markdown: String
+    let baseDirectory: URL?
+    let controller: PreviewController
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(controller: controller)
+    }
+
+    func makeNSView(context: Context) -> WKWebView {
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        configuration.defaultWebpagePreferences.allowsContentJavaScript = true
+        configuration.setURLSchemeHandler(context.coordinator.resourceHandler, forURLScheme: "mermark-resource")
+        configuration.userContentController.add(context.coordinator, name: "mermark")
+
+        let webView = WKWebView(frame: .zero, configuration: configuration)
+        webView.navigationDelegate = context.coordinator
+        webView.setValue(false, forKey: "drawsBackground")
+        context.coordinator.webView = webView
+        // FileDocument can finish loading before SwiftUI delivers the first
+        // updateNSView call. Seed the coordinator here so the page-ready
+        // callback always has the actual document instead of an empty string.
+        context.coordinator.updatePending(markdown: markdown, baseDirectory: baseDirectory)
+        context.coordinator.markdownProvider = { markdown }
+        controller.attach(webView)
+
+        guard let url = AppResources.url(
+            forResource: "preview",
+            withExtension: "html",
+            subdirectory: "Resources"
+        ) else {
+            assertionFailure("Missing preview.html")
+            return webView
+        }
+
+        webView.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
+        return webView
+    }
+
+    func updateNSView(_ webView: WKWebView, context: Context) {
+        guard context.coordinator.updatePending(
+            markdown: markdown,
+            baseDirectory: baseDirectory
+        ) else { return }
+        context.coordinator.markdownProvider = { markdown }
+        context.coordinator.scheduleRender()
+    }
+
+    static func dismantleNSView(_ webView: WKWebView, coordinator: Coordinator) {
+        coordinator.renderWorkItem?.cancel()
+        webView.configuration.userContentController.removeScriptMessageHandler(forName: "mermark")
+        webView.navigationDelegate = nil
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
+        weak var webView: WKWebView?
+        let controller: PreviewController
+        let resourceHandler = LocalResourceSchemeHandler()
+        var pendingMarkdown = ""
+        var pendingBaseDirectory: URL?
+        var markdownProvider: (() -> String)?
+        var isReady = false
+        var renderWorkItem: DispatchWorkItem?
+        var readinessRetryCount = 0
+        var scheduledPayload: (markdown: String, basePath: String)?
+        var submittedPayload: (markdown: String, basePath: String)?
+        var hasSeenNonEmptyMarkdown = false
+        var hasCompletedInitialNonEmptyRender = false
+
+        init(controller: PreviewController) {
+            self.controller = controller
+        }
+
+        @discardableResult
+        func updatePending(markdown: String, baseDirectory: URL?) -> Bool {
+            // SwiftUI's FileDocument bridge can briefly publish an empty value
+            // after the real file contents. Do not let that transient value
+            // erase a non-empty preview that is still rendering. Once the web
+            // page confirms its first render, a real user-initiated clear is
+            // accepted normally.
+            if markdown.isEmpty,
+               hasSeenNonEmptyMarkdown,
+               !hasCompletedInitialNonEmptyRender {
+                return false
+            }
+
+            if !markdown.isEmpty {
+                hasSeenNonEmptyMarkdown = true
+            }
+            pendingMarkdown = markdown
+            pendingBaseDirectory = baseDirectory
+            resourceHandler.baseDirectory = baseDirectory
+            return true
+        }
+
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            // preview.js also sends a previewReady handshake. The probe keeps
+            // the initial render reliable if WebKit delivers didFinish before
+            // the script message or if the message is delayed under load.
+            confirmJavaScriptReadiness()
+        }
+
+        private func confirmJavaScriptReadiness() {
+            guard let webView else { return }
+            webView.evaluateJavaScript("typeof window.mermarkRender === 'function'") { [weak self] result, error in
+                guard let self else { return }
+                if error == nil, (result as? Bool) == true {
+                    self.readinessRetryCount = 0
+                    self.isReady = true
+                    self.scheduleRender(immediate: true)
+                    return
+                }
+
+                guard self.readinessRetryCount < 8 else {
+                    if let error {
+                        NSLog("Mermark preview readiness failed: %@", error.localizedDescription)
+                    }
+                    return
+                }
+                self.readinessRetryCount += 1
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+                    self?.confirmJavaScriptReadiness()
+                }
+            }
+        }
+
+        func scheduleRender(immediate: Bool = false) {
+            guard isReady, let webView else { return }
+
+            // The FileDocument binding is sometimes populated before
+            // updateNSView is called. Use it only to recover non-empty source;
+            // an empty binding must never overwrite an accepted document.
+            if pendingMarkdown.isEmpty,
+               let providedMarkdown = markdownProvider?(),
+               !providedMarkdown.isEmpty {
+                pendingMarkdown = providedMarkdown
+                hasSeenNonEmptyMarkdown = true
+            }
+            let markdown = pendingMarkdown
+            let basePath = pendingBaseDirectory?.path ?? ""
+            if scheduledPayload?.markdown == markdown,
+               scheduledPayload?.basePath == basePath {
+                return
+            }
+            if submittedPayload?.markdown == markdown,
+               submittedPayload?.basePath == basePath {
+                return
+            }
+
+            renderWorkItem?.cancel()
+            scheduledPayload = (markdown, basePath)
+            let workItem = DispatchWorkItem { [weak self, weak webView] in
+                guard let self, let webView else { return }
+                self.scheduledPayload = nil
+                self.submittedPayload = (markdown, basePath)
+                let payload: [String: Any] = [
+                    "markdown": markdown,
+                    "baseDirectory": basePath
+                ]
+                guard
+                    let data = try? JSONSerialization.data(withJSONObject: payload),
+                    let json = String(data: data, encoding: .utf8)
+                else { return }
+
+                webView.evaluateJavaScript("window.mermarkRender(\(json))") { _, error in
+                    if let error {
+                        NSLog("Mermark preview render failed: %@", error.localizedDescription)
+                    }
+                }
+            }
+            renderWorkItem = workItem
+
+            let milliseconds = immediate
+                ? 0
+                : UserDefaults.standard.double(forKey: "previewDebounceMilliseconds")
+            let delay = milliseconds > 0 ? milliseconds / 1000 : (immediate ? 0 : 0.15)
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: workItem)
+        }
+
+        func userContentController(
+            _ userContentController: WKUserContentController,
+            didReceive message: WKScriptMessage
+        ) {
+            guard
+                message.name == "mermark",
+                let body = message.body as? [String: Any],
+                let action = body["action"] as? String
+            else { return }
+
+            switch action {
+            case "previewReady":
+                readinessRetryCount = 0
+                isReady = true
+                scheduleRender(immediate: true)
+            case "previewError":
+                let message = body["message"] as? String ?? "Unknown JavaScript error"
+                NSLog("Mermark preview runtime failed: %@", message)
+            case "previewRendered":
+                let markdownLength = (body["markdownLength"] as? NSNumber)?.intValue ?? 0
+                if markdownLength > 0 {
+                    hasCompletedInitialNonEmptyRender = true
+                }
+            case "openLink":
+                guard let href = body["href"] as? String else { return }
+                openLink(href)
+            case "copyText":
+                guard let text = body["text"] as? String else { return }
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(text, forType: .string)
+            case "saveSVG":
+                guard let svg = body["text"] as? String else { return }
+                let name = body["name"] as? String ?? "diagram"
+                PreviewController.save(
+                    data: Data(svg.utf8),
+                    suggestedName: name,
+                    extension: "svg",
+                    allowedType: "public.svg-image"
+                )
+            default:
+                break
+            }
+        }
+
+        private func openLink(_ href: String) {
+            if href.hasPrefix("#") {
+                return
+            }
+
+            if let url = URL(string: href), let scheme = url.scheme, ["http", "https", "mailto"].contains(scheme) {
+                NSWorkspace.shared.open(url)
+                return
+            }
+
+            guard let baseDirectory = pendingBaseDirectory else { return }
+            let localURL = baseDirectory.appendingPathComponent(href).standardizedFileURL
+            guard localURL.path.hasPrefix(baseDirectory.standardizedFileURL.path) else { return }
+            NSWorkspace.shared.open(localURL)
+        }
+
+        func webView(
+            _ webView: WKWebView,
+            decidePolicyFor navigationAction: WKNavigationAction,
+            decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void
+        ) {
+            if navigationAction.navigationType == .linkActivated,
+               let url = navigationAction.request.url {
+                openLink(url.absoluteString)
+                decisionHandler(.cancel)
+                return
+            }
+            decisionHandler(.allow)
+        }
+    }
+}

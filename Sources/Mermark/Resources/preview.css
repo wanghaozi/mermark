@@ -1,0 +1,414 @@
+:root {
+  color-scheme: light dark;
+  --mm-canvas: #ffffff;
+  --mm-border: #d0d7de;
+  --mm-muted: #656d76;
+  --mm-subtle: #f6f8fa;
+  --mm-hover: #eef1f4;
+  --mm-danger: #cf222e;
+  --mm-danger-bg: #ffebe9;
+  --mm-accent: #0969da;
+  --mm-overlay: rgb(255 255 255 / 92%);
+  --mm-shadow: rgb(31 35 40 / 16%);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --mm-canvas: #0d1117;
+    --mm-border: #30363d;
+    --mm-muted: #8c959f;
+    --mm-subtle: #161b22;
+    --mm-hover: #21262d;
+    --mm-danger: #ff7b72;
+    --mm-danger-bg: #3b1618;
+    --mm-accent: #58a6ff;
+    --mm-overlay: rgb(22 27 34 / 92%);
+    --mm-shadow: rgb(1 4 9 / 55%);
+  }
+}
+
+* { box-sizing: border-box; }
+
+html,
+body {
+  margin: 0;
+  min-height: 100%;
+  background: var(--mm-canvas);
+}
+
+body {
+  overflow-wrap: anywhere;
+  -webkit-font-smoothing: antialiased;
+}
+
+#preview-shell {
+  min-height: 100vh;
+}
+
+.markdown-body {
+  min-width: 240px;
+  max-width: 980px;
+  margin: 0 auto;
+  padding: 32px 38px 64px;
+}
+
+.markdown-body:focus { outline: none; }
+
+.markdown-body h1,
+.markdown-body h2,
+.markdown-body h3,
+.markdown-body h4,
+.markdown-body h5,
+.markdown-body h6 {
+  scroll-margin-top: 24px;
+}
+
+.markdown-body .anchor {
+  float: left;
+  width: 20px;
+  margin-left: -20px;
+  color: var(--mm-muted);
+  text-decoration: none;
+  opacity: 0;
+}
+
+.markdown-body h1:hover .anchor,
+.markdown-body h2:hover .anchor,
+.markdown-body h3:hover .anchor,
+.markdown-body h4:hover .anchor,
+.markdown-body h5:hover .anchor,
+.markdown-body h6:hover .anchor,
+.markdown-body .anchor:focus {
+  opacity: 1;
+}
+
+.markdown-body .task-list-item {
+  list-style-type: none;
+}
+
+.markdown-body .task-list-item input[type="checkbox"] {
+  margin: 0 .5em .25em -1.4em;
+  vertical-align: middle;
+}
+
+.markdown-body pre code.hljs {
+  display: block;
+  overflow-x: auto;
+  color: inherit;
+  background: transparent;
+}
+
+.diagram-card {
+  position: relative;
+  margin: 16px 0;
+  padding: 42px 12px 12px;
+  overflow: hidden;
+  border: 1px solid var(--mm-border);
+  border-radius: 6px;
+  background: var(--mm-subtle);
+}
+
+.diagram-stage {
+  position: relative;
+  min-height: 220px;
+  overflow: hidden;
+  border: 1px solid var(--mm-border);
+  border-radius: 6px;
+  background: var(--mm-canvas);
+  cursor: grab;
+  outline: none;
+  overscroll-behavior: contain;
+  touch-action: none;
+  user-select: none;
+}
+
+.diagram-stage:focus-visible,
+.diagram-dialog-stage:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--mm-accent);
+}
+
+.diagram-stage.is-dragging,
+.diagram-dialog-stage.is-dragging {
+  cursor: grabbing;
+}
+
+.diagram-canvas {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
+  will-change: transform;
+}
+
+.diagram-canvas svg {
+  display: block;
+  max-width: none;
+  margin: 0;
+  pointer-events: none;
+}
+
+.diagram-tools {
+  position: absolute;
+  top: 7px;
+  right: 8px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.diagram-tools button {
+  appearance: none;
+  min-height: 26px;
+  padding: 3px 8px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--mm-muted);
+  font: 11px/1.2 -apple-system, BlinkMacSystemFont, sans-serif;
+  cursor: pointer;
+}
+
+.diagram-tools button:hover,
+.diagram-tools button:focus-visible {
+  border-color: var(--mm-border);
+  background: var(--mm-hover);
+  color: inherit;
+  outline: none;
+}
+
+.diagram-tools button:disabled {
+  cursor: default;
+  opacity: .42;
+}
+
+.diagram-tools .diagram-icon-button,
+.diagram-navigation .diagram-icon-button,
+.diagram-dialog-header .diagram-icon-button {
+  display: grid;
+  width: 28px;
+  min-width: 28px;
+  height: 28px;
+  min-height: 28px;
+  padding: 0;
+  place-items: center;
+}
+
+.diagram-icon-button svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.35;
+}
+
+.diagram-navigation {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--mm-border);
+  border-radius: 7px;
+  background: var(--mm-overlay);
+  box-shadow: 0 3px 12px var(--mm-shadow);
+  color: var(--mm-muted);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+.diagram-navigation button,
+.diagram-dialog-header button {
+  appearance: none;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.diagram-navigation button:hover,
+.diagram-navigation button:focus-visible,
+.diagram-dialog-header button:hover,
+.diagram-dialog-header button:focus-visible {
+  background: var(--mm-hover);
+  color: inherit;
+  outline: none;
+}
+
+.diagram-zoom-label {
+  min-width: 44px;
+  color: var(--mm-muted);
+  font: 10px/1 -apple-system, BlinkMacSystemFont, sans-serif;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.diagram-interaction-hint {
+  position: absolute;
+  bottom: 12px;
+  left: 12px;
+  z-index: 2;
+  padding: 4px 7px;
+  border: 1px solid var(--mm-border);
+  border-radius: 5px;
+  background: var(--mm-overlay);
+  color: var(--mm-muted);
+  font: 10px/1.2 -apple-system, BlinkMacSystemFont, sans-serif;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity .16s ease;
+  -webkit-backdrop-filter: blur(12px);
+}
+
+.diagram-viewport:hover .diagram-interaction-hint,
+.diagram-viewport:focus-visible .diagram-interaction-hint {
+  opacity: 1;
+}
+
+.diagram-dialog {
+  width: calc(100vw - 28px);
+  max-width: none;
+  height: calc(100vh - 28px);
+  max-height: none;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--mm-border);
+  border-radius: 10px;
+  background: var(--mm-canvas);
+  color: inherit;
+  box-shadow: 0 20px 56px var(--mm-shadow);
+}
+
+.diagram-dialog::backdrop {
+  background: rgb(1 4 9 / 48%);
+  -webkit-backdrop-filter: blur(2px);
+}
+
+.diagram-dialog-shell {
+  display: grid;
+  width: 100%;
+  height: 100%;
+  grid-template-rows: 48px minmax(0, 1fr);
+}
+
+.diagram-dialog-header {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 0 10px 0 16px;
+  border-bottom: 1px solid var(--mm-border);
+  background: var(--mm-subtle);
+  font: 12px/1.2 -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
+.diagram-dialog-header strong {
+  font-size: 13px;
+}
+
+.diagram-dialog-header span {
+  overflow: hidden;
+  color: var(--mm-muted);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.diagram-dialog-stage {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  background-color: var(--mm-canvas);
+  background-image:
+    linear-gradient(var(--mm-border) 1px, transparent 1px),
+    linear-gradient(90deg, var(--mm-border) 1px, transparent 1px);
+  background-size: 24px 24px;
+  cursor: grab;
+  outline: none;
+  overscroll-behavior: contain;
+  touch-action: none;
+  user-select: none;
+}
+
+.diagram-export-stage {
+  display: grid;
+  min-height: 90px;
+  place-items: center;
+}
+
+.diagram-export-stage svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-width: 100%;
+  margin: auto;
+}
+
+.diagram-error {
+  width: 100%;
+  padding: 12px 14px;
+  border-left: 3px solid var(--mm-danger);
+  border-radius: 4px;
+  background: var(--mm-danger-bg);
+  color: var(--mm-danger);
+  font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+  white-space: pre-wrap;
+}
+
+.diagram-error strong {
+  display: block;
+  margin-bottom: 5px;
+  font-family: -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
+.preview-runtime-error {
+  margin-bottom: 16px;
+}
+
+#empty-state {
+  min-height: 70vh;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 7px;
+  color: var(--mm-muted);
+  font: 13px/1.4 -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
+#empty-state[hidden] { display: none; }
+
+#empty-state .empty-icon {
+  margin-bottom: 5px;
+  color: var(--mm-accent);
+  font-size: 34px;
+}
+
+#empty-state strong {
+  color: inherit;
+  font-size: 15px;
+}
+
+@media (max-width: 620px) {
+  .markdown-body { padding: 24px 22px 52px; }
+}
+
+@media print {
+  .markdown-body {
+    max-width: none;
+    padding: 0;
+  }
+  .diagram-tools { display: none !important; }
+  .diagram-navigation,
+  .diagram-interaction-hint,
+  .diagram-dialog { display: none !important; }
+  .diagram-card {
+    break-inside: avoid;
+    background: transparent;
+  }
+}

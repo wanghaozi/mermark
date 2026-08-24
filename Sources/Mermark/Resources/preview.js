@@ -1,0 +1,679 @@
+(() => {
+  'use strict';
+
+  const article = document.getElementById('markdown-body');
+  const emptyState = document.getElementById('empty-state');
+  const nativeBridge = window.webkit?.messageHandlers?.mermark;
+  const media = window.matchMedia('(prefers-color-scheme: dark)');
+  let currentPayload = { markdown: '', baseDirectory: '' };
+  let diagramSequence = 0;
+  let activeDiagramControllers = [];
+  let activeDiagramDialog = null;
+  let queuedRender = null;
+  let activeRenderSignature = '';
+  let completedRenderSignature = '';
+  let renderDrainPromise = null;
+
+  const diagramIcons = {
+    expand: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.75 6V2.75H6M10 2.75h3.25V6M13.25 10v3.25H10M6 13.25H2.75V10"/></svg>',
+    zoomIn: '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="6.75" cy="6.75" r="4.25"/><path d="M10 10l3.5 3.5M6.75 4.75v4M4.75 6.75h4"/></svg>',
+    zoomOut: '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="6.75" cy="6.75" r="4.25"/><path d="M10 10l3.5 3.5M4.75 6.75h4"/></svg>',
+    reset: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.1 5.2A5.25 5.25 0 1 1 2.75 9M3.1 5.2V1.9M3.1 5.2H6.4"/></svg>',
+    close: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3l10 10M13 3L3 13"/></svg>'
+  };
+
+  function post(action, payload = {}) {
+    nativeBridge?.postMessage({ action, ...payload });
+  }
+
+  function escapeAttribute(value) {
+    return String(value)
+      .replaceAll('&', '&amp;')
+      .replaceAll('"', '&quot;')
+      .replaceAll('<', '&lt;')
+      .replaceAll('>', '&gt;');
+  }
+
+  function createSlugger() {
+    const occurrences = new Map();
+    return text => {
+      const base = String(text)
+        .toLowerCase()
+        .trim()
+        .replace(/[^\p{L}\p{N}\p{M}\- _]/gu, '')
+        .replaceAll(' ', '-');
+      const count = occurrences.get(base) || 0;
+      occurrences.set(base, count + 1);
+      return count === 0 ? base : `${base}-${count}`;
+    };
+  }
+
+  function taskListPlugin(md) {
+    md.core.ruler.after('inline', 'mermark_task_lists', state => {
+      for (let index = 2; index < state.tokens.length; index += 1) {
+        const token = state.tokens[index];
+        if (token.type !== 'inline' || !token.children?.length) continue;
+        const first = token.children[0];
+        if (first.type !== 'text') continue;
+        const match = first.content.match(/^\[([ xX])\]\s+/);
+        if (!match) continue;
+
+        first.content = first.content.slice(match[0].length);
+        const checkbox = new state.Token('html_inline', '', 0);
+        const checked = match[1].toLowerCase() === 'x' ? ' checked' : '';
+        checkbox.content = `<input type="checkbox" disabled${checked}>`;
+        token.children.unshift(checkbox);
+
+        for (let parent = index - 1; parent >= 0; parent -= 1) {
+          if (state.tokens[parent].type === 'list_item_open') {
+            state.tokens[parent].attrJoin('class', 'task-list-item');
+            break;
+          }
+        }
+      }
+    });
+  }
+
+  function buildMarkdownRenderer() {
+    const slug = createSlugger();
+    const md = window.markdownit({
+      html: false,
+      breaks: false,
+      linkify: true,
+      typographer: false,
+      highlight(code, language) {
+        if (!window.hljs) return '';
+        try {
+          if (language && hljs.getLanguage(language)) {
+            return hljs.highlight(code, { language, ignoreIllegals: true }).value;
+          }
+          return hljs.highlightAuto(code).value;
+        } catch (_) {
+          return '';
+        }
+      }
+    });
+
+    if (window.markdownitFootnote) md.use(window.markdownitFootnote);
+    md.use(taskListPlugin);
+
+    const originalHeadingOpen = md.renderer.rules.heading_open
+      || ((tokens, index, options, env, self) => self.renderToken(tokens, index, options));
+    md.renderer.rules.heading_open = (tokens, index, options, env, self) => {
+      const inline = tokens[index + 1];
+      const title = inline?.content || '';
+      const id = slug(title) || `section-${index}`;
+      tokens[index].attrSet('id', id);
+      return `${originalHeadingOpen(tokens, index, options, env, self)}<a class="anchor" href="#${escapeAttribute(id)}" aria-label="链接到 ${escapeAttribute(title)}">#</a>`;
+    };
+
+    return md;
+  }
+
+  function sanitizeHTML(html) {
+    return DOMPurify.sanitize(html, {
+      USE_PROFILES: { html: true },
+      ADD_TAGS: ['input'],
+      ADD_ATTR: ['checked', 'disabled', 'type', 'class', 'id', 'aria-label']
+    });
+  }
+
+  function isExternal(value) {
+    return /^(?:[a-z][a-z0-9+.-]*:|\/\/|#)/i.test(value);
+  }
+
+  function rewriteRelativeResources() {
+    article.querySelectorAll('img[src]').forEach(image => {
+      const original = image.getAttribute('src') || '';
+      if (!original || isExternal(original) || original.startsWith('/')) return;
+      const [path, fragment = ''] = original.split('#', 2);
+      const suffix = fragment ? `#${fragment}` : '';
+      image.src = `mermark-resource://local/${encodeURIComponent(path)}${suffix}`;
+      image.loading = 'lazy';
+    });
+  }
+
+  function normalizeMermaidError(error) {
+    const text = error?.str || error?.message || String(error || 'Unknown Mermaid error');
+    return text
+      .replace(/^Error:\s*/i, '')
+      .replace(/\n\s*at\s+.*$/gs, '')
+      .trim();
+  }
+
+  function clamp(value, minimum, maximum) {
+    return Math.min(Math.max(value, minimum), maximum);
+  }
+
+  function makeIconButton(label, icon) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'diagram-icon-button';
+    button.setAttribute('aria-label', label);
+    button.title = label;
+    button.innerHTML = diagramIcons[icon];
+    return button;
+  }
+
+  function readSVGSize(svg) {
+    const viewBox = svg.viewBox?.baseVal;
+    if (viewBox?.width > 0 && viewBox?.height > 0) {
+      return { width: viewBox.width, height: viewBox.height };
+    }
+
+    const width = Number.parseFloat(svg.getAttribute('width')) || 800;
+    const height = Number.parseFloat(svg.getAttribute('height')) || 480;
+    return { width, height };
+  }
+
+  function attachDiagramNavigation(stage, svg, options = {}) {
+    const { fullscreen = false } = options;
+    const size = readSVGSize(svg);
+    const state = {
+      x: 0,
+      y: 0,
+      scale: 1,
+      fitScale: 1,
+      touched: false,
+      dragging: false,
+      lastX: 0,
+      lastY: 0
+    };
+
+    stage.classList.add('diagram-viewport');
+    stage.setAttribute('role', 'group');
+    stage.setAttribute('aria-label', stage.getAttribute('aria-label') || '可缩放 Mermaid 图表');
+    stage.tabIndex = 0;
+
+    const canvas = document.createElement('div');
+    canvas.className = 'diagram-canvas';
+    svg.removeAttribute('width');
+    svg.removeAttribute('height');
+    svg.style.width = `${size.width}px`;
+    svg.style.height = `${size.height}px`;
+    svg.style.maxWidth = 'none';
+    canvas.append(svg);
+
+    const navigation = document.createElement('div');
+    navigation.className = 'diagram-navigation';
+    navigation.setAttribute('aria-label', '图表缩放控件');
+
+    const zoomOutButton = makeIconButton('缩小图表', 'zoomOut');
+    const zoomLabel = document.createElement('output');
+    zoomLabel.className = 'diagram-zoom-label';
+    zoomLabel.setAttribute('aria-live', 'polite');
+    const zoomInButton = makeIconButton('放大图表', 'zoomIn');
+    const resetButton = makeIconButton('重置视图', 'reset');
+    navigation.append(zoomOutButton, zoomLabel, zoomInButton, resetButton);
+
+    const hint = document.createElement('div');
+    hint.className = 'diagram-interaction-hint';
+    hint.textContent = '滚轮缩放 · 拖拽移动';
+
+    stage.replaceChildren(canvas, hint, navigation);
+
+    const update = () => {
+      canvas.style.transform = `translate(${state.x}px, ${state.y}px) scale(${state.scale})`;
+      zoomLabel.value = `${Math.round(state.scale * 100)}%`;
+      zoomLabel.textContent = zoomLabel.value;
+    };
+
+    const fitView = () => {
+      const bounds = stage.getBoundingClientRect();
+      if (bounds.width <= 0 || bounds.height <= 0) return;
+      const padding = fullscreen ? 48 : 24;
+      const availableWidth = Math.max(bounds.width - padding * 2, 1);
+      const availableHeight = Math.max(bounds.height - padding * 2, 1);
+      state.fitScale = Math.min(availableWidth / size.width, availableHeight / size.height, 1);
+      state.scale = state.fitScale;
+      state.x = (bounds.width - size.width * state.scale) / 2;
+      state.y = (bounds.height - size.height * state.scale) / 2;
+      state.touched = false;
+      update();
+    };
+
+    const zoomAt = (nextScale, clientX, clientY) => {
+      const bounds = stage.getBoundingClientRect();
+      const minimum = Math.max(state.fitScale * 0.25, 0.05);
+      const maximum = Math.max(state.fitScale * 12, 4);
+      const scale = clamp(nextScale, minimum, maximum);
+      const pointX = clientX - bounds.left;
+      const pointY = clientY - bounds.top;
+      const diagramX = (pointX - state.x) / state.scale;
+      const diagramY = (pointY - state.y) / state.scale;
+      state.x = pointX - diagramX * scale;
+      state.y = pointY - diagramY * scale;
+      state.scale = scale;
+      state.touched = true;
+      update();
+    };
+
+    const zoomFromCenter = factor => {
+      const bounds = stage.getBoundingClientRect();
+      zoomAt(state.scale * factor, bounds.left + bounds.width / 2, bounds.top + bounds.height / 2);
+    };
+
+    const pan = (deltaX, deltaY) => {
+      state.x += deltaX;
+      state.y += deltaY;
+      state.touched = true;
+      update();
+    };
+
+    const onWheel = event => {
+      event.preventDefault();
+      const factor = Math.exp(-event.deltaY * 0.002);
+      zoomAt(state.scale * factor, event.clientX, event.clientY);
+    };
+
+    const onPointerDown = event => {
+      if (event.button !== 0 || event.target.closest('button')) return;
+      state.dragging = true;
+      state.lastX = event.clientX;
+      state.lastY = event.clientY;
+      stage.classList.add('is-dragging');
+      stage.focus({ preventScroll: true });
+      stage.setPointerCapture(event.pointerId);
+    };
+
+    const onPointerMove = event => {
+      if (!state.dragging) return;
+      pan(event.clientX - state.lastX, event.clientY - state.lastY);
+      state.lastX = event.clientX;
+      state.lastY = event.clientY;
+    };
+
+    const endDrag = event => {
+      if (!state.dragging) return;
+      state.dragging = false;
+      stage.classList.remove('is-dragging');
+      if (stage.hasPointerCapture(event.pointerId)) stage.releasePointerCapture(event.pointerId);
+    };
+
+    const onKeyDown = event => {
+      const step = event.shiftKey ? 96 : 42;
+      switch (event.key) {
+      case '+':
+      case '=':
+        event.preventDefault();
+        zoomFromCenter(1.25);
+        break;
+      case '-':
+      case '_':
+        event.preventDefault();
+        zoomFromCenter(0.8);
+        break;
+      case '0':
+        event.preventDefault();
+        fitView();
+        break;
+      case 'ArrowUp':
+        event.preventDefault();
+        pan(0, step);
+        break;
+      case 'ArrowDown':
+        event.preventDefault();
+        pan(0, -step);
+        break;
+      case 'ArrowLeft':
+        event.preventDefault();
+        pan(step, 0);
+        break;
+      case 'ArrowRight':
+        event.preventDefault();
+        pan(-step, 0);
+        break;
+      default:
+        break;
+      }
+    };
+
+    zoomOutButton.addEventListener('click', () => zoomFromCenter(0.8));
+    zoomInButton.addEventListener('click', () => zoomFromCenter(1.25));
+    resetButton.addEventListener('click', fitView);
+    stage.addEventListener('wheel', onWheel, { passive: false });
+    stage.addEventListener('pointerdown', onPointerDown);
+    stage.addEventListener('pointermove', onPointerMove);
+    stage.addEventListener('pointerup', endDrag);
+    stage.addEventListener('pointercancel', endDrag);
+    stage.addEventListener('keydown', onKeyDown);
+
+    if (!fullscreen) {
+      const availableWidth = Math.max(stage.clientWidth - 32, 240);
+      const widthScale = Math.min(availableWidth / size.width, 1);
+      stage.style.height = `${clamp(size.height * widthScale + 32, 220, 520)}px`;
+    }
+
+    const resizeObserver = new ResizeObserver(() => {
+      if (!state.touched) fitView();
+    });
+    resizeObserver.observe(stage);
+    requestAnimationFrame(fitView);
+
+    return {
+      fitView,
+      destroy() {
+        resizeObserver.disconnect();
+        stage.removeEventListener('wheel', onWheel);
+        stage.removeEventListener('pointerdown', onPointerDown);
+        stage.removeEventListener('pointermove', onPointerMove);
+        stage.removeEventListener('pointerup', endDrag);
+        stage.removeEventListener('pointercancel', endDrag);
+        stage.removeEventListener('keydown', onKeyDown);
+      }
+    };
+  }
+
+  function parseSVG(markup) {
+    const wrapper = document.createElement('div');
+    wrapper.innerHTML = DOMPurify.sanitize(markup, {
+      USE_PROFILES: { svg: true, svgFilters: true },
+      ADD_TAGS: ['foreignObject']
+    });
+    return wrapper.querySelector('svg');
+  }
+
+  function openDiagramDialog(svgMarkup, index) {
+    if (activeDiagramDialog?.open) activeDiagramDialog.close();
+
+    const dialog = document.createElement('dialog');
+    dialog.className = 'diagram-dialog';
+    dialog.setAttribute('aria-label', `Mermaid 图表 ${index + 1} 大图`);
+
+    const shell = document.createElement('div');
+    shell.className = 'diagram-dialog-shell';
+    const header = document.createElement('header');
+    header.className = 'diagram-dialog-header';
+    const title = document.createElement('strong');
+    title.textContent = `Mermaid 图表 ${index + 1}`;
+    const subtitle = document.createElement('span');
+    subtitle.textContent = '滚轮缩放 · 拖拽移动 · 方向键平移';
+    const closeButton = makeIconButton('关闭大图', 'close');
+    header.append(title, subtitle, closeButton);
+
+    const stage = document.createElement('div');
+    stage.className = 'diagram-dialog-stage';
+    stage.setAttribute('aria-label', `Mermaid 图表 ${index + 1} 大图`);
+    const svg = parseSVG(svgMarkup);
+    if (!svg) return;
+
+    shell.append(header, stage);
+    dialog.append(shell);
+    document.body.append(dialog);
+    activeDiagramDialog = dialog;
+
+    let controller;
+    dialog.addEventListener('close', () => {
+      controller?.destroy();
+      dialog.remove();
+      if (activeDiagramDialog === dialog) activeDiagramDialog = null;
+    }, { once: true });
+    dialog.addEventListener('click', event => {
+      if (event.target === dialog) dialog.close();
+    });
+    closeButton.addEventListener('click', () => dialog.close());
+
+    dialog.showModal();
+    controller = attachDiagramNavigation(stage, svg, { fullscreen: true });
+    requestAnimationFrame(() => stage.focus({ preventScroll: true }));
+  }
+
+  function disposeDiagramInteractions() {
+    activeDiagramControllers.forEach(controller => controller.destroy());
+    activeDiagramControllers = [];
+    if (activeDiagramDialog?.open) activeDiagramDialog.close();
+  }
+
+  function makeDiagramCard(source, index) {
+    const card = document.createElement('div');
+    card.className = 'diagram-card';
+    card.dataset.diagramIndex = String(index + 1);
+
+    const tools = document.createElement('div');
+    tools.className = 'diagram-tools';
+    tools.setAttribute('aria-label', 'Mermaid 图表工具');
+
+    const copySourceButton = document.createElement('button');
+    copySourceButton.type = 'button';
+    copySourceButton.textContent = '复制源码';
+    copySourceButton.addEventListener('click', () => post('copyText', { text: source }));
+
+    const copySVGButton = document.createElement('button');
+    copySVGButton.type = 'button';
+    copySVGButton.textContent = '复制 SVG';
+    copySVGButton.disabled = true;
+
+    const saveSVGButton = document.createElement('button');
+    saveSVGButton.type = 'button';
+    saveSVGButton.textContent = '导出 SVG';
+    saveSVGButton.disabled = true;
+
+    const openButton = makeIconButton('放大查看', 'expand');
+    openButton.disabled = true;
+
+    tools.append(openButton, copySourceButton, copySVGButton, saveSVGButton);
+
+    const stage = document.createElement('div');
+    stage.className = 'diagram-stage';
+    stage.setAttribute('role', 'img');
+    stage.setAttribute('aria-label', `Mermaid 图表 ${index + 1}`);
+    card.append(tools, stage);
+
+    return { card, stage, openButton, copySVGButton, saveSVGButton };
+  }
+
+  async function renderMermaidBlocks() {
+    if (!window.mermaid) {
+      throw new Error('Mermaid runtime failed to load');
+    }
+
+    mermaid.initialize({
+      startOnLoad: false,
+      securityLevel: 'strict',
+      suppressErrorRendering: true,
+      theme: media.matches ? 'dark' : 'default',
+      flowchart: { htmlLabels: false, useMaxWidth: true },
+      sequence: { useMaxWidth: true }
+    });
+
+    const blocks = [...article.querySelectorAll('pre > code.language-mermaid, pre > code.lang-mermaid')];
+    const mermaidSources = [...article.querySelectorAll('pre > code')]
+      .filter(code => /(?:^|\s)(?:language-|lang-)?mermaid(?:\s|$)/i.test(code.className));
+    if (blocks.length === 0 && mermaidSources.length > 0) {
+      blocks.push(...mermaidSources);
+    }
+    if (blocks.length === 0 && /```\s*mermaid\b/i.test(currentPayload.markdown)) {
+      const codeNodes = [...article.querySelectorAll('code')];
+      const classes = codeNodes.map(code => code.className || '(no class)').join(', ');
+      throw new Error(`Mermaid block detection failed: ${codeNodes.length} code nodes; ${classes}`);
+    }
+    for (const [index, code] of blocks.entries()) {
+      const source = code.textContent || '';
+      const { card, stage, openButton, copySVGButton, saveSVGButton } = makeDiagramCard(source, index);
+      code.parentElement.replaceWith(card);
+
+      try {
+        const id = `mermark-diagram-${Date.now()}-${diagramSequence++}`;
+        const rendered = await mermaid.render(id, source);
+        stage.innerHTML = DOMPurify.sanitize(rendered.svg, {
+          USE_PROFILES: { svg: true, svgFilters: true },
+          ADD_TAGS: ['foreignObject']
+        });
+        const svg = stage.querySelector('svg');
+        if (!svg) throw new Error('Mermaid did not return SVG output');
+        const svgMarkup = svg.outerHTML;
+        const getSVG = () => svgMarkup;
+        const controller = attachDiagramNavigation(stage, svg);
+        activeDiagramControllers.push(controller);
+        openButton.disabled = false;
+        openButton.addEventListener('click', () => openDiagramDialog(svgMarkup, index));
+        copySVGButton.disabled = false;
+        copySVGButton.addEventListener('click', () => post('copyText', { text: getSVG() }));
+        saveSVGButton.disabled = false;
+        saveSVGButton.addEventListener('click', () => post('saveSVG', {
+          text: getSVG(),
+          name: `diagram-${index + 1}`
+        }));
+        rendered.bindFunctions?.(stage);
+      } catch (error) {
+        stage.removeAttribute('role');
+        const errorBox = document.createElement('div');
+        errorBox.className = 'diagram-error';
+        const title = document.createElement('strong');
+        title.textContent = 'Mermaid 语法错误';
+        const details = document.createTextNode(normalizeMermaidError(error));
+        errorBox.append(title, details);
+        stage.replaceChildren(errorBox);
+      }
+    }
+  }
+
+  async function render(payload) {
+    disposeDiagramInteractions();
+    currentPayload = {
+      markdown: String(payload?.markdown || ''),
+      baseDirectory: String(payload?.baseDirectory || '')
+    };
+    const source = currentPayload.markdown;
+
+    if (!source.trim()) {
+      article.replaceChildren();
+      article.hidden = true;
+      emptyState.hidden = false;
+      return;
+    }
+
+    article.hidden = false;
+    emptyState.hidden = true;
+
+    const renderer = buildMarkdownRenderer();
+    const unsafeHTML = renderer.render(source);
+    article.innerHTML = sanitizeHTML(unsafeHTML);
+    rewriteRelativeResources();
+    await new Promise(resolve => requestAnimationFrame(resolve));
+    await renderMermaidBlocks();
+  }
+
+  function normalizedPayload(payload) {
+    return {
+      markdown: String(payload?.markdown || ''),
+      baseDirectory: String(payload?.baseDirectory || '')
+    };
+  }
+
+  function requestRender(payload) {
+    const nextPayload = normalizedPayload(payload);
+    const signature = JSON.stringify(nextPayload);
+    if (signature === activeRenderSignature
+        || signature === completedRenderSignature
+        || signature === queuedRender?.signature) {
+      return;
+    }
+
+    queuedRender = { payload: nextPayload, signature };
+    if (renderDrainPromise) return;
+
+    renderDrainPromise = (async () => {
+      while (queuedRender) {
+        const job = queuedRender;
+        queuedRender = null;
+        activeRenderSignature = job.signature;
+        try {
+          await render(job.payload);
+          completedRenderSignature = job.signature;
+        } catch (error) {
+          showPreviewError(error);
+        } finally {
+          post('previewRendered', { markdownLength: job.payload.markdown.length });
+          activeRenderSignature = '';
+        }
+      }
+    })().finally(() => {
+      renderDrainPromise = null;
+    });
+  }
+
+  function showPreviewError(error) {
+    const existing = document.getElementById('preview-runtime-error');
+    const errorBox = existing || document.createElement('div');
+    errorBox.id = 'preview-runtime-error';
+    errorBox.className = 'diagram-error preview-runtime-error';
+    errorBox.textContent = `预览渲染失败：${normalizeMermaidError(error)}`;
+    article.hidden = false;
+    article.prepend(errorBox);
+    post('previewError', { message: normalizeMermaidError(error) });
+  }
+
+  article.addEventListener('click', event => {
+    const link = event.target.closest('a[href]');
+    if (!link) return;
+    const href = link.getAttribute('href') || '';
+
+    if (href.startsWith('#')) {
+      event.preventDefault();
+      const target = document.getElementById(decodeURIComponent(href.slice(1)));
+      target?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      return;
+    }
+
+    event.preventDefault();
+    post('openLink', { href });
+  });
+
+  window.mermarkRender = payload => {
+    requestRender(payload);
+  };
+
+  window.mermarkScrollToHeading = title => {
+    const expected = String(title || '').trim().toLowerCase();
+    const heading = [...article.querySelectorAll('h1, h2, h3, h4, h5, h6')]
+      .find(node => node.textContent.replace(/^#/, '').trim().toLowerCase() === expected);
+    heading?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
+  window.mermarkExportHTML = () => {
+    const clone = article.cloneNode(true);
+    clone.querySelectorAll('.diagram-tools, .diagram-navigation, .diagram-interaction-hint')
+      .forEach(node => node.remove());
+    clone.querySelectorAll('.diagram-viewport').forEach(stage => {
+      const svg = stage.querySelector('.diagram-canvas > svg');
+      if (!svg) return;
+      const cleanSVG = svg.cloneNode(true);
+      cleanSVG.removeAttribute('width');
+      cleanSVG.removeAttribute('height');
+      cleanSVG.style.width = '100%';
+      cleanSVG.style.height = 'auto';
+      cleanSVG.style.maxWidth = '100%';
+      stage.classList.remove('diagram-viewport', 'is-dragging');
+      stage.classList.add('diagram-export-stage');
+      stage.removeAttribute('style');
+      stage.removeAttribute('tabindex');
+      stage.replaceChildren(cleanSVG);
+    });
+    const styles = [...document.styleSheets].map(sheet => {
+      try {
+        const rules = [...sheet.cssRules].map(rule => rule.cssText).join('\n');
+        const mediaQuery = sheet.media?.mediaText?.trim();
+        return mediaQuery ? `@media ${mediaQuery} {\n${rules}\n}` : rules;
+      } catch (_) {
+        return '';
+      }
+    }).join('\n');
+    return `<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Markdown Document</title>
+<style>${styles}</style>
+</head>
+<body>${clone.outerHTML}</body>
+</html>`;
+  };
+
+  media.addEventListener('change', () => {
+    completedRenderSignature = '';
+    requestRender(currentPayload);
+  });
+  post('previewReady');
+})();

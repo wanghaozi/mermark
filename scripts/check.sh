@@ -1,0 +1,36 @@
+#!/bin/zsh
+set -euo pipefail
+
+SCRIPT_DIR="${0:A:h}"
+PROJECT_DIR="${SCRIPT_DIR:h}"
+MODULE_CACHE_DIR="${PROJECT_DIR}/.build/module-cache"
+CHECK_BINARY="${PROJECT_DIR}/.build/outline-parser-check"
+
+cd "${PROJECT_DIR}"
+mkdir -p "${MODULE_CACHE_DIR}"
+
+if [[ -d "/Library/Developer/CommandLineTools/SDKs/MacOSX15.4.sdk" ]] && [[ "$(xcode-select -p)" == "/Library/Developer/CommandLineTools" ]]; then
+  SDK_PATH="/Library/Developer/CommandLineTools/SDKs/MacOSX15.4.sdk"
+else
+  SDK_PATH="$(xcrun --sdk macosx --show-sdk-path)"
+fi
+
+echo "Checking JavaScript and app metadata…"
+node --check Sources/Mermark/Resources/preview.js
+plutil -lint App/Info.plist
+
+echo "Checking Markdown outline parser…"
+/usr/bin/env \
+  "SDKROOT=${SDK_PATH}" \
+  "CLANG_MODULE_CACHE_PATH=${MODULE_CACHE_DIR}" \
+  swiftc \
+  Sources/Mermark/Model/EditorModels.swift \
+  Tests/OutlineParserCheck/main.swift \
+  -o "${CHECK_BINARY}"
+"${CHECK_BINARY}"
+
+echo "Building application bundle…"
+"${SCRIPT_DIR}/build-app.sh"
+codesign --verify --deep --strict "${PROJECT_DIR}/build/Mermark.app"
+
+echo "All checks passed."

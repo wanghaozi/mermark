@@ -1,0 +1,108 @@
+# Mermark 开发指南
+
+## 环境
+
+- macOS 13 或更新版本
+- Apple Swift 6
+- Command Line Tools，或已选择的完整 Xcode 工具链
+- Node.js（用于检查内置预览 JavaScript）
+
+项目使用 Swift Package Manager，不依赖 Xcode 工程文件。
+
+## 常用命令
+
+```bash
+# Swift Release 构建并打包 .app
+./scripts/build-app.sh
+
+# 构建并启动应用
+./scripts/run-app.sh
+
+# 执行提交前的完整检查
+./scripts/check.sh
+```
+
+`scripts/check.sh` 会执行：
+
+1. `preview.js` JavaScript 语法检查。
+2. `Info.plist` 格式检查。
+3. Markdown 大纲解析 fixture 检查。
+4. Swift Release 构建与 `.app` 打包。
+5. 应用签名完整性验证。
+
+## 架构概览
+
+```mermaid
+flowchart LR
+    A[MarkdownDocument] --> B[MarkdownEditorView]
+    A --> C[PreviewWebView]
+    C --> D[markdown-it]
+    D --> E[DOMPurify]
+    E --> F[GitHub Markdown CSS]
+    E --> G[Mermaid]
+    G --> H[Interactive SVG]
+    C <--> I[WKScriptMessageHandler]
+```
+
+主要模块：
+
+- `App/`：应用入口、设置和资源解析。
+- `Document/`：SwiftUI `FileDocument` 与 Markdown 文件读写。
+- `Editor/`：AppKit 编辑器桥接和语法高亮。
+- `Preview/`：`WKWebView` 生命周期、脚本消息和导出控制。
+- `Resources/`：HTML / CSS / JavaScript 渲染层及锁定版本的第三方资源。
+- `UI/`：主窗口、侧栏、状态栏与视图模式。
+
+## 预览生命周期
+
+1. SwiftUI 创建 `PreviewWebView`。
+2. `preview.html` 加载内置 Markdown、清洗、代码高亮和 Mermaid 运行时。
+3. JavaScript 通过 `previewReady` 通知 Swift。
+4. Swift 发送最新 Markdown 和基准目录。
+5. JavaScript 串行渲染 Markdown，并为每个 Mermaid 代码块创建独立图表卡片。
+6. `previewRendered` 返回渲染完成状态；错误通过 `previewError` 记录。
+
+`FileDocument` 打开文件时可能先发布空占位内容。`EditorWindow` 在占位内容变为真实内容时重新创建一次 WebView，避免首次打开文件出现空白预览。
+
+## Swift / JavaScript 消息
+
+JavaScript 发往 Swift 的主要 action：
+
+- `previewReady`
+- `previewRendered`
+- `previewError`
+- `openLink`
+- `copyText`
+- `saveSVG`
+
+增加 action 时，需要同时更新 `preview.js` 和 `PreviewWebView.Coordinator`，并验证消息体经过类型检查。
+
+## 修改渲染依赖
+
+第三方运行时位于 `Sources/Mermark/Resources/vendor/`。升级时应：
+
+1. 记录准确版本和上游来源。
+2. 保留相应许可证和版权信息。
+3. 运行现有 fixture。
+4. 验证亮色 / 暗色主题。
+5. 验证大图缩放、拖拽、键盘操作、复制和导出。
+6. 使用大型 Mermaid 文档进行冷启动测试。
+
+## 提交前检查
+
+```bash
+./scripts/check.sh
+git status --short
+```
+
+不要提交以下构建产物：
+
+- `.build/`
+- `build/`
+- `DerivedData/`
+- `.DS_Store`
+
+## 分发说明
+
+`build-app.sh` 默认执行 ad-hoc 签名。正式分发需要额外完成 Developer ID 签名、公证、更新第三方许可证声明，并在干净的 macOS 环境中验证安装与首次启动。
+

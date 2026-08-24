@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: mermark-resource:; font-src 'self' data:;">
+  <link rel="stylesheet" href="vendor/github-markdown-light.css" media="(prefers-color-scheme: light)">
+  <link rel="stylesheet" href="vendor/github-markdown-dark.css" media="(prefers-color-scheme: dark)">
+  <link rel="stylesheet" href="preview.css">
+  <title>Mermark Preview</title>
+</head>
+<body>
+  <main id="preview-shell">
+    <article id="markdown-body" class="markdown-body" aria-live="polite"></article>
+    <div id="empty-state" hidden>
+      <div class="empty-icon" aria-hidden="true">◇</div>
+      <strong>开始编写 Markdown</strong>
+      <span>预览会自动显示在这里</span>
+    </div>
+  </main>
+
+  <script src="vendor/markdown-it.min.js"></script>
+  <script src="vendor/markdown-it-footnote.min.js"></script>
+  <script src="vendor/purify.min.js"></script>
+  <script src="vendor/highlight.min.js"></script>
+  <script src="vendor/mermaid.min.js"></script>
+  <script src="preview.js"></script>
+</body>
+</html>
