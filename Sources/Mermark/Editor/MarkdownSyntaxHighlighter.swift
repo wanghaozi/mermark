@@ -21,12 +21,13 @@ enum MarkdownSyntaxHighlighter {
     }
 
     @MainActor
-    static func apply(to textView: NSTextView) {
+    static func apply(to textView: NSTextView, baseFontSize: Double = 13) {
         guard let storage = textView.textStorage else { return }
         let source = storage.string
         let fullRange = NSRange(location: 0, length: (source as NSString).length)
-        let baseFont = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
-        let boldFont = NSFont.monospacedSystemFont(ofSize: 13, weight: .semibold)
+        let size = CGFloat(baseFontSize)
+        let baseFont = NSFont.monospacedSystemFont(ofSize: size, weight: .regular)
+        let boldFont = NSFont.monospacedSystemFont(ofSize: size, weight: .semibold)
         let isDark = textView.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         let baseColor = isDark
             ? NSColor(srgbRed: 0.79, green: 0.82, blue: 0.85, alpha: 1)

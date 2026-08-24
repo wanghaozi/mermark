@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
 struct PreviewWebView: NSViewRepresentable {
     @Binding var markdown: String
     let baseDirectory: URL?
+    let fontSize: Double
     let controller: PreviewController
 
     func makeCoordinator() -> Coordinator {
@@ -28,6 +29,7 @@ struct PreviewWebView: NSViewRepresentable {
         // callback always has the actual document instead of an empty string.
         context.coordinator.updatePending(markdown: markdown, baseDirectory: baseDirectory)
         context.coordinator.markdownProvider = { markdown }
+        context.coordinator.pendingFontSize = fontSize
         controller.attach(webView)
 
         guard let url = AppResources.url(
@@ -44,12 +46,25 @@ struct PreviewWebView: NSViewRepresentable {
     }
 
     func updateNSView(_ webView: WKWebView, context: Context) {
-        guard context.coordinator.updatePending(
+        let markdownChanged = context.coordinator.updatePending(
             markdown: markdown,
             baseDirectory: baseDirectory
-        ) else { return }
+        )
+
+        let fontSizeChanged = abs(context.coordinator.pendingFontSize - fontSize) > 0.01
+        if fontSizeChanged {
+            context.coordinator.pendingFontSize = fontSize
+        }
+
         context.coordinator.markdownProvider = { markdown }
-        context.coordinator.scheduleRender()
+
+        if markdownChanged {
+            context.coordinator.scheduleRender()
+        }
+
+        if fontSizeChanged {
+            context.coordinator.applyFontSize(fontSize)
+        }
     }
 
     static func dismantleNSView(_ webView: WKWebView, coordinator: Coordinator) {
@@ -65,6 +80,7 @@ struct PreviewWebView: NSViewRepresentable {
         let resourceHandler = LocalResourceSchemeHandler()
         var pendingMarkdown = ""
         var pendingBaseDirectory: URL?
+        var pendingFontSize: Double = 13
         var markdownProvider: (() -> String)?
         var isReady = false
         var renderWorkItem: DispatchWorkItem?
@@ -114,6 +130,7 @@ struct PreviewWebView: NSViewRepresentable {
                 if error == nil, (result as? Bool) == true {
                     self.readinessRetryCount = 0
                     self.isReady = true
+                    self.applyFontSize(self.pendingFontSize)
                     self.scheduleRender(immediate: true)
                     return
                 }
@@ -127,6 +144,15 @@ struct PreviewWebView: NSViewRepresentable {
                 self.readinessRetryCount += 1
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
                     self?.confirmJavaScriptReadiness()
+                }
+            }
+        }
+
+        func applyFontSize(_ size: Double) {
+            guard let webView, isReady else { return }
+            webView.evaluateJavaScript("window.mermarkSetFontSize(\(size))") { _, error in
+                if let error {
+                    NSLog("Mermark font size update failed: %@", error.localizedDescription)
                 }
             }
         }
@@ -198,6 +224,7 @@ struct PreviewWebView: NSViewRepresentable {
             case "previewReady":
                 readinessRetryCount = 0
                 isReady = true
+                applyFontSize(pendingFontSize)
                 scheduleRender(immediate: true)
             case "previewError":
                 let message = body["message"] as? String ?? "Unknown JavaScript error"

@@ -5,6 +5,7 @@ struct MarkdownEditorView: NSViewRepresentable {
     @Binding var text: String
     @Binding var cursor: CursorPosition
     @Binding var scrollRequest: HeadingNavigationRequest?
+    var fontSize: Double
 
     func makeCoordinator() -> Coordinator {
         Coordinator(parent: self)
@@ -34,7 +35,7 @@ struct MarkdownEditorView: NSViewRepresentable {
         textView.isContinuousSpellCheckingEnabled = false
         textView.isGrammarCheckingEnabled = false
         textView.textContainerInset = NSSize(width: 18, height: 16)
-        textView.font = .monospacedSystemFont(ofSize: 13, weight: .regular)
+        textView.font = .monospacedSystemFont(ofSize: CGFloat(fontSize), weight: .regular)
         textView.textColor = NSColor(srgbRed: 0.14, green: 0.16, blue: 0.18, alpha: 1)
         textView.backgroundColor = .textBackgroundColor
         textView.insertionPointColor = .controlAccentColor
@@ -55,14 +56,21 @@ struct MarkdownEditorView: NSViewRepresentable {
 
         scrollView.documentView = textView
         context.coordinator.textView = textView
+        context.coordinator.currentFontSize = fontSize
 
-        MarkdownSyntaxHighlighter.apply(to: textView)
+        MarkdownSyntaxHighlighter.apply(to: textView, baseFontSize: fontSize)
         return scrollView
     }
 
     func updateNSView(_ scrollView: NSScrollView, context: Context) {
         context.coordinator.parent = self
         guard let textView = context.coordinator.textView else { return }
+
+        if abs(context.coordinator.currentFontSize - fontSize) > 0.01 {
+            context.coordinator.currentFontSize = fontSize
+            textView.font = .monospacedSystemFont(ofSize: CGFloat(fontSize), weight: .regular)
+            MarkdownSyntaxHighlighter.apply(to: textView, baseFontSize: fontSize)
+        }
 
         if textView.string != text {
             let selection = textView.selectedRange()
@@ -73,7 +81,7 @@ struct MarkdownEditorView: NSViewRepresentable {
                     length: 0
                 )
             )
-            MarkdownSyntaxHighlighter.apply(to: textView)
+            MarkdownSyntaxHighlighter.apply(to: textView, baseFontSize: fontSize)
         }
 
         if let request = scrollRequest,
@@ -89,6 +97,7 @@ struct MarkdownEditorView: NSViewRepresentable {
         weak var textView: NSTextView?
         private var highlightWorkItem: DispatchWorkItem?
         var lastHandledRequestID: UUID?
+        var currentFontSize: Double = 13
 
         init(parent: MarkdownEditorView) {
             self.parent = parent
@@ -100,9 +109,9 @@ struct MarkdownEditorView: NSViewRepresentable {
             updateCursor()
 
             highlightWorkItem?.cancel()
-            let workItem = DispatchWorkItem { [weak textView] in
-                guard let textView else { return }
-                MarkdownSyntaxHighlighter.apply(to: textView)
+            let workItem = DispatchWorkItem { [weak textView, weak self] in
+                guard let textView, let self else { return }
+                MarkdownSyntaxHighlighter.apply(to: textView, baseFontSize: self.parent.fontSize)
             }
             highlightWorkItem = workItem
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.06, execute: workItem)
