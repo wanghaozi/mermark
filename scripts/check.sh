@@ -5,6 +5,7 @@ SCRIPT_DIR="${0:A:h}"
 PROJECT_DIR="${SCRIPT_DIR:h}"
 MODULE_CACHE_DIR="${PROJECT_DIR}/.build/module-cache"
 CHECK_BINARY="${PROJECT_DIR}/.build/outline-parser-check"
+LAYOUT_CHECK_BINARY="${PROJECT_DIR}/.build/layout-store-check"
 
 cd "${PROJECT_DIR}"
 mkdir -p "${MODULE_CACHE_DIR}"
@@ -28,6 +29,18 @@ echo "Checking Markdown outline parser…"
   Tests/OutlineParserCheck/main.swift \
   -o "${CHECK_BINARY}"
 "${CHECK_BINARY}"
+
+echo "Checking window layout persistence…"
+/usr/bin/env \
+  "SDKROOT=${SDK_PATH}" \
+  "CLANG_MODULE_CACHE_PATH=${MODULE_CACHE_DIR}" \
+  swiftc \
+  -parse-as-library \
+  Sources/Mermark/Model/EditorModels.swift \
+  Sources/Mermark/UI/WindowLayoutStore.swift \
+  Tests/LayoutStoreCheck/main.swift \
+  -o "${LAYOUT_CHECK_BINARY}"
+"${LAYOUT_CHECK_BINARY}"
 
 echo "Building application bundle…"
 "${SCRIPT_DIR}/build-app.sh"

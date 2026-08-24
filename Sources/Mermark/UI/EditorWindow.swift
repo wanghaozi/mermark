@@ -6,9 +6,7 @@ struct EditorWindow: View {
     let fileURL: URL?
     @ObservedObject var fontManager: FontManager
 
-    @State private var viewMode: EditorViewMode = .split
-    @State private var showSidebar = true
-    @State private var sidebarSelection = "outline"
+    @EnvironmentObject private var layoutStore: WindowLayoutStore
     @State private var cursor = CursorPosition()
     @State private var headingNavigationRequest: HeadingNavigationRequest?
     @State private var selectedHeadingID: String?
@@ -34,7 +32,7 @@ struct EditorWindow: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
-                if showSidebar {
+                if layoutStore.showSidebar {
                     sidebar
                         .frame(minWidth: 176, idealWidth: 206, maxWidth: 260)
                     Divider()
@@ -47,15 +45,21 @@ struct EditorWindow: View {
             statusBar
         }
         .frame(minWidth: 760, minHeight: 520)
+        .background {
+            WindowAccessor { window in
+                guard let window else { return }
+                WindowLayoutStore.shared.applyLastLayoutToWindow(window)
+            }
+        }
         .navigationTitle(fileName)
         .toolbar {
             ToolbarItemGroup(placement: .navigation) {
                 Button {
-                    showSidebar.toggle()
+                    layoutStore.showSidebar.toggle()
                 } label: {
                     Label("侧栏", systemImage: "sidebar.left")
                 }
-                .help(showSidebar ? "隐藏侧栏" : "显示侧栏")
+                .help(layoutStore.showSidebar ? "隐藏侧栏" : "显示侧栏")
             }
 
             ToolbarItem(placement: .principal) {
@@ -69,7 +73,7 @@ struct EditorWindow: View {
             }
 
             ToolbarItemGroup(placement: .primaryAction) {
-                Picker("视图", selection: $viewMode) {
+                Picker("视图", selection: $layoutStore.viewMode) {
                     ForEach(EditorViewMode.allCases) { mode in
                         Image(systemName: mode.symbol)
                             .tag(mode)
@@ -95,7 +99,7 @@ struct EditorWindow: View {
 
     @ViewBuilder
     private var content: some View {
-        switch viewMode {
+        switch layoutStore.viewMode {
         case .editor:
             editor
         case .split:
@@ -141,16 +145,17 @@ struct EditorWindow: View {
 
     private var sidebar: some View {
         VStack(spacing: 0) {
-            Picker("侧栏", selection: $sidebarSelection) {
-                Text("大纲").tag("outline")
-                Text("文档").tag("document")
+            Picker("侧栏", selection: $layoutStore.sidebarSection) {
+                ForEach(SidebarSection.allCases) { section in
+                    Text(section.title).tag(section)
+                }
             }
             .pickerStyle(.segmented)
             .padding(10)
 
             Divider()
 
-            if sidebarSelection == "outline" {
+            if layoutStore.sidebarSection == .outline {
                 if outline.isEmpty {
                     VStack(spacing: 10) {
                         Spacer()
@@ -302,4 +307,16 @@ struct EditorWindow: View {
         let candidate = fileURL?.deletingPathExtension().lastPathComponent ?? "Mermark Document"
         return candidate.isEmpty ? "Mermark Document" : candidate
     }
+}
+
+private struct WindowAccessor: NSViewRepresentable {
+    let onResolve: (NSWindow?) -> Void
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        DispatchQueue.main.async { onResolve(view.window) }
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {}
 }

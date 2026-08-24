@@ -27,8 +27,9 @@
 1. `preview.js` JavaScript 语法检查。
 2. `Info.plist` 格式检查。
 3. Markdown 大纲解析 fixture 检查。
-4. Swift Release 构建与 `.app` 打包。
-5. 应用签名完整性验证。
+4. 窗口布局偏好的默认值、写回和恢复检查。
+5. Swift Release 构建与 `.app` 打包。
+6. 应用签名完整性验证。
 
 ## 架构概览
 
@@ -105,4 +106,3 @@ git status --short
 ## 分发说明
 
 `build-app.sh` 默认执行 ad-hoc 签名。正式分发需要额外完成 Developer ID 签名、公证、更新第三方许可证声明，并在干净的 macOS 环境中验证安装与首次启动。
-

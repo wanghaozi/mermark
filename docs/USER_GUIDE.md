@@ -21,6 +21,8 @@ open build/Mermark.app
 
 左侧大纲会列出当前文档标题，点击标题可定位到对应位置。底部状态栏显示编码、换行符、字数和光标位置。
 
+布局偏好（编辑 / 分栏 / 预览视图、左侧栏及其详情页）对所有文档窗口全局一致。修改任一窗口后，新打开或重新打开的窗口都会沿用，并会在下次启动应用时恢复。窗口位置和尺寸也会复用上次关闭时的状态。
+
 ## 3. GitHub 风格预览
 
 预览支持常见 GitHub Flavored Markdown 结构：
@@ -99,4 +101,3 @@ Mermark 使用锁定版本的 markdown-it、GitHub Markdown CSS 和 Mermaid。Gi
 ## 7. 隐私与安全
 
 预览运行在受控的 `WKWebView` 中，运行时资源内置于应用。Markdown 中的脚本和危险 HTML 会被清理，预览不会为了渲染 Mermaid 上传文档内容。
-

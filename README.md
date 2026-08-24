@@ -6,6 +6,7 @@ Mermark 是一款原生、离线优先的 macOS Markdown 编辑器，以 GitHub 
 
 - 原生 macOS document-based 应用，可新建、打开和保存 Markdown 文件
 - 编辑、分栏、预览三种视图，以及文档大纲、标题跳转和状态栏
+- 跨文档统一并持久化的窗口布局偏好，新窗口和重启后均应用同一布局
 - 基于 AppKit `NSTextView` 的编辑器，支持查找、撤销和 Markdown 语法高亮
 - GitHub 风格的亮色 / 暗色预览
 - 表格、删除线、自动链接、任务列表、脚注和代码高亮
@@ -71,7 +72,7 @@ sequenceDiagram
 
 ## 验证
 
-运行完整检查，包括 JavaScript 语法、应用元数据、Markdown 大纲解析、Release 构建和签名验证：
+运行完整检查，包括 JavaScript 语法、应用元数据、Markdown 大纲解析、窗口布局持久化、Release 构建和签名验证：
 
 ```bash
 ./scripts/check.sh

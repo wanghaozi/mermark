@@ -3,6 +3,7 @@ import SwiftUI
 @main
 struct MermarkApp: App {
     @StateObject private var fontManager = FontManager.shared
+    @StateObject private var layoutStore = WindowLayoutStore.shared
 
     var body: some Scene {
         DocumentGroup(newDocument: MarkdownDocument()) { file in
@@ -11,6 +12,7 @@ struct MermarkApp: App {
                 fileURL: file.fileURL,
                 fontManager: fontManager
             )
+            .environmentObject(layoutStore)
         }
         .commands {
             CommandGroup(replacing: .help) {
