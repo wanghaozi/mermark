@@ -60,6 +60,38 @@ body {
 
 .markdown-body:focus { outline: none; }
 
+/*
+ * GitHub's table rules intentionally use a block-level, horizontally
+ * scrollable table. Mermark also lets long text break anywhere at the body
+ * level, which can make short CJK labels in the first column collapse into
+ * one character per line. Keep label columns intact while preserving normal
+ * wrapping for long content columns.
+ */
+.markdown-body table {
+  table-layout: auto;
+}
+
+.markdown-body table th,
+.markdown-body table td {
+  vertical-align: middle;
+  word-break: normal;
+}
+
+.markdown-body table th:first-child,
+.markdown-body table td:first-child {
+  min-width: max-content;
+  white-space: nowrap;
+  word-break: keep-all;
+  overflow-wrap: normal;
+}
+
+.markdown-body table th:not(:first-child),
+.markdown-body table td:not(:first-child) {
+  white-space: normal;
+  word-break: normal;
+  overflow-wrap: anywhere;
+}
+
 .mermark-find-bar {
   position: fixed;
   top: 14px;
@@ -243,6 +275,58 @@ body {
   overflow-x: auto;
   color: inherit;
   background: transparent;
+}
+
+.markdown-body pre.code-block {
+  position: relative;
+  padding-top: 2.8rem;
+}
+
+.code-copy-button {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: grid;
+  width: 28px;
+  min-width: 28px;
+  height: 28px;
+  padding: 0;
+  place-items: center;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--mm-muted);
+  cursor: pointer;
+  opacity: .78;
+  transition: background-color .15s ease, border-color .15s ease, color .15s ease, opacity .15s ease;
+}
+
+.code-copy-button svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.35;
+}
+
+.code-copy-button:hover,
+.code-copy-button:focus-visible {
+  border-color: var(--mm-border);
+  background: var(--mm-hover);
+  color: inherit;
+  opacity: 1;
+  outline: none;
+}
+
+.code-copy-button.is-copied {
+  color: var(--mm-accent);
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .code-copy-button { transition: none; }
 }
 
 .diagram-card {

@@ -26,6 +26,7 @@ final class WindowLayoutStore: ObservableObject {
         static let viewMode = "windowLayout.viewMode"
         static let showSidebar = "windowLayout.showSidebar"
         static let sidebarSection = "windowLayout.sidebarSection"
+        static let lineWrappingEnabled = "windowLayout.lineWrappingEnabled"
     }
 
     @Published var viewMode: EditorViewMode {
@@ -38,6 +39,10 @@ final class WindowLayoutStore: ObservableObject {
 
     @Published var sidebarSection: SidebarSection {
         didSet { defaults.set(sidebarSection.rawValue, forKey: Keys.sidebarSection) }
+    }
+
+    @Published var isLineWrappingEnabled: Bool {
+        didSet { defaults.set(isLineWrappingEnabled, forKey: Keys.lineWrappingEnabled) }
     }
 
     private let defaults: UserDefaults
@@ -62,6 +67,14 @@ final class WindowLayoutStore: ObservableObject {
         sidebarSection = defaults
             .string(forKey: Keys.sidebarSection)
             .flatMap(SidebarSection.init(rawValue:)) ?? .outline
+
+        if let value = defaults.object(forKey: Keys.lineWrappingEnabled) as? Bool {
+            isLineWrappingEnabled = value
+        } else {
+            // Keep the editor's existing default behavior: long lines wrap to
+            // the visible editor width until the user changes the toggle.
+            isLineWrappingEnabled = true
+        }
     }
 
     func applyLastLayoutToWindow(_ window: NSWindow) {

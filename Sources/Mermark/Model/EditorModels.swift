@@ -29,6 +29,25 @@ struct CursorPosition: Equatable {
     var column = 1
 }
 
+struct SourceScrollPosition: Equatable {
+    let line: Int
+    let fraction: Double
+
+    init(line: Int, fraction: Double = 0) {
+        self.line = max(1, line)
+        self.fraction = min(max(fraction, 0), 1)
+    }
+}
+
+struct SourceScrollRequest: Identifiable, Equatable {
+    let id = UUID()
+    let position: SourceScrollPosition
+
+    init(position: SourceScrollPosition) {
+        self.position = position
+    }
+}
+
 struct OutlineItem: Identifiable, Equatable {
     let id: String
     let level: Int

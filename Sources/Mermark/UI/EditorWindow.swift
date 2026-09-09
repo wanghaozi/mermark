@@ -10,6 +10,7 @@ struct EditorWindow: View {
     @EnvironmentObject private var layoutStore: WindowLayoutStore
     @State private var cursor = CursorPosition()
     @State private var headingNavigationRequest: HeadingNavigationRequest?
+    @State private var editorScrollRequest: SourceScrollRequest?
     @State private var selectedHeadingID: String?
     @State private var hoveredHeadingID: String?
     @StateObject private var previewController = PreviewController()
@@ -141,14 +142,90 @@ struct EditorWindow: View {
 
     private var editor: some View {
         VStack(spacing: 0) {
-            paneHeader("EDITOR", trailing: "Markdown")
+            editorPaneHeader
             MarkdownEditorView(
                 text: $document.text,
                 cursor: $cursor,
                 scrollRequest: $headingNavigationRequest,
-                fontSize: fontManager.editorFontSize
+                sourceScrollRequest: $editorScrollRequest,
+                fontSize: fontManager.editorFontSize,
+                lineWrappingEnabled: layoutStore.isLineWrappingEnabled,
+                isScrollSyncEnabled: layoutStore.viewMode == .split,
+                onSourceScroll: { position in
+                    guard layoutStore.viewMode == .split else { return }
+                    previewController.scrollToSourcePosition(position)
+                }
             )
         }
+    }
+
+    private var editorPaneHeader: some View {
+        HStack(spacing: 8) {
+            Text("EDITOR")
+                .fontWeight(.semibold)
+
+            Spacer(minLength: 0)
+
+            lineWrappingControl
+
+            Text("Markdown")
+        }
+        .font(.caption2)
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 12)
+        .frame(height: 34)
+        .background(Color(nsColor: .controlBackgroundColor).opacity(0.55))
+        .overlay(alignment: .bottom) { Divider() }
+    }
+
+    private var lineWrappingControl: some View {
+        Button {
+            layoutStore.isLineWrappingEnabled.toggle()
+        } label: {
+            Label("自动换行", systemImage: "text.word.spacing")
+                .font(.caption2.weight(.medium))
+                .foregroundStyle(
+                    layoutStore.isLineWrappingEnabled
+                        ? Color.accentColor
+                        : Color.secondary
+                )
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(
+                    RoundedRectangle(cornerRadius: 5)
+                        .fill(
+                            layoutStore.isLineWrappingEnabled
+                                ? Color.accentColor.opacity(0.14)
+                                : Color.primary.opacity(0.06)
+                        )
+                )
+                .overlay {
+                    RoundedRectangle(cornerRadius: 5)
+                        .stroke(
+                            layoutStore.isLineWrappingEnabled
+                                ? Color.accentColor.opacity(0.4)
+                                : Color.secondary.opacity(0.25),
+                            lineWidth: 1
+                        )
+                }
+        }
+        .buttonStyle(.plain)
+        .help(
+            layoutStore.isLineWrappingEnabled
+                ? "关闭自动换行"
+                : "开启自动换行"
+        )
+        .accessibilityLabel("自动换行")
+        .accessibilityValue(
+            layoutStore.isLineWrappingEnabled
+                ? "已开启"
+                : "已关闭"
+        )
+        .accessibilityAddTraits(
+            layoutStore.isLineWrappingEnabled
+                ? .isSelected
+                : []
+        )
     }
 
     private var preview: some View {
@@ -158,7 +235,12 @@ struct EditorWindow: View {
                 markdown: $document.text,
                 baseDirectory: baseDirectory,
                 fontSize: fontManager.editorFontSize,
-                controller: previewController
+                controller: previewController,
+                isScrollSyncEnabled: layoutStore.viewMode == .split,
+                onSourceScroll: { position in
+                    guard layoutStore.viewMode == .split else { return }
+                    editorScrollRequest = SourceScrollRequest(position: position)
+                }
             )
             // FileDocument is created with an empty placeholder before the
             // file bytes arrive. Recreate the web view exactly once when that

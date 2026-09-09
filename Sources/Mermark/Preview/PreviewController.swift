@@ -49,6 +49,21 @@ final class PreviewController: ObservableObject {
         }
     }
 
+    func scrollToSourcePosition(_ position: SourceScrollPosition) {
+        guard let webView else { return }
+        let payload: [String: Any] = [
+            "line": position.line,
+            "fraction": position.fraction
+        ]
+        let data = try? JSONSerialization.data(withJSONObject: payload)
+        guard let data, let literal = String(data: data, encoding: .utf8) else { return }
+        webView.evaluateJavaScript("window.mermarkScrollToSourcePosition?.(\(literal))") { _, error in
+            if let error {
+                NSLog("Mermark source scroll synchronization failed: %@", error.localizedDescription)
+            }
+        }
+    }
+
     func exportHTML(suggestedName: String) {
         guard let webView else { return }
         webView.evaluateJavaScript("window.mermarkExportHTML()") { result, error in

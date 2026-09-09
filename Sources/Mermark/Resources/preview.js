@@ -27,6 +27,9 @@
   let activeFindIndex = -1;
   let findError = '';
   let findResultsTruncated = false;
+  let sourceScrollReportFrame = 0;
+  let sourceScrollReportSuppressed = false;
+  let sourceScrollSuppressionTimer = null;
 
   const maxFindResults = 5000;
 
@@ -35,12 +38,118 @@
     zoomIn: '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="6.75" cy="6.75" r="4.25"/><path d="M10 10l3.5 3.5M6.75 4.75v4M4.75 6.75h4"/></svg>',
     zoomOut: '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="6.75" cy="6.75" r="4.25"/><path d="M10 10l3.5 3.5M4.75 6.75h4"/></svg>',
     reset: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.1 5.2A5.25 5.25 0 1 1 2.75 9M3.1 5.2V1.9M3.1 5.2H6.4"/></svg>',
-    close: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3l10 10M13 3L3 13"/></svg>'
+    close: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3l10 10M13 3L3 13"/></svg>',
+    copy: '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="5.25" y="5.25" width="7.5" height="8" rx="1.25"/><path d="M10.75 5.25V3.5A1.25 1.25 0 0 0 9.5 2.25h-5A1.25 1.25 0 0 0 3.25 3.5v6A1.25 1.25 0 0 0 4.5 10.75h.75"/></svg>',
+    check: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3.25 8.25 3 3 6.5-6.5"/></svg>'
   };
 
   function post(action, payload = {}) {
     nativeBridge?.postMessage({ action, ...payload });
   }
+
+  function documentScrollElement() {
+    return document.scrollingElement || document.documentElement;
+  }
+
+  function sourceBlocks() {
+    return [...article.children].filter(node => {
+      const start = Number(node.dataset.sourceLineStart);
+      const end = Number(node.dataset.sourceLineEnd);
+      return Number.isFinite(start) && Number.isFinite(end);
+    });
+  }
+
+  function suppressSourceScrollReportsFor(milliseconds) {
+    sourceScrollReportSuppressed = true;
+    if (sourceScrollSuppressionTimer) {
+      clearTimeout(sourceScrollSuppressionTimer);
+    }
+    sourceScrollSuppressionTimer = setTimeout(() => {
+      sourceScrollReportSuppressed = false;
+      sourceScrollSuppressionTimer = null;
+    }, Math.max(0, milliseconds));
+  }
+
+  function reportSourceScrollPosition() {
+    sourceScrollReportFrame = 0;
+    if (sourceScrollReportSuppressed || article.hidden) return;
+
+    const blocks = sourceBlocks();
+    if (blocks.length === 0) return;
+
+    const scrollElement = documentScrollElement();
+    const viewportLineY = scrollElement.scrollTop + 24;
+    let selected = blocks[blocks.length - 1];
+    for (const block of blocks) {
+      const rect = block.getBoundingClientRect();
+      const pageBottom = rect.bottom + scrollElement.scrollTop;
+      if (pageBottom >= viewportLineY) {
+        selected = block;
+        break;
+      }
+    }
+
+    const rect = selected.getBoundingClientRect();
+    const pageTop = rect.top + scrollElement.scrollTop;
+    const blockHeight = Math.max(rect.height, 1);
+    const blockFraction = clamp(
+      (viewportLineY - pageTop) / blockHeight,
+      0,
+      1
+    );
+    const start = Number(selected.dataset.sourceLineStart);
+    const end = Number(selected.dataset.sourceLineEnd);
+    const sourceSpan = Math.max(1, end - start);
+    const sourceOffset = blockFraction * sourceSpan;
+    const lineOffset = Math.min(Math.floor(sourceOffset), sourceSpan);
+    const line = Math.max(1, start + lineOffset);
+    const fraction = lineOffset >= sourceSpan
+      ? 1
+      : sourceOffset - lineOffset;
+    post('previewScrolled', { line, fraction });
+  }
+
+  function queueSourceScrollReport() {
+    if (sourceScrollReportSuppressed || sourceScrollReportFrame !== 0) return;
+    sourceScrollReportFrame = requestAnimationFrame(reportSourceScrollPosition);
+  }
+
+  function scrollToSourcePosition(request) {
+    const line = Math.max(1, Number(request?.line) || 1);
+    const fraction = clamp(Number(request?.fraction) || 0, 0, 1);
+    const blocks = sourceBlocks();
+    if (blocks.length === 0) return;
+
+    let selected = blocks.find(block => {
+      const start = Number(block.dataset.sourceLineStart);
+      const end = Number(block.dataset.sourceLineEnd);
+      return line >= start && line <= Math.max(start, end);
+    });
+    if (!selected) {
+      selected = line < Number(blocks[0].dataset.sourceLineStart)
+        ? blocks[0]
+        : blocks[blocks.length - 1];
+    }
+
+    const scrollElement = documentScrollElement();
+    const rect = selected.getBoundingClientRect();
+    const pageTop = rect.top + scrollElement.scrollTop;
+    const start = Number(selected.dataset.sourceLineStart);
+    const end = Number(selected.dataset.sourceLineEnd);
+    const sourceSpan = Math.max(1, end - start);
+    const sourceOffset = clamp(line - start + fraction, 0, sourceSpan);
+    const targetY = pageTop + (sourceOffset / sourceSpan) * Math.max(rect.height, 1) - 24;
+    const maximumY = Math.max(0, scrollElement.scrollHeight - scrollElement.clientHeight);
+
+    suppressSourceScrollReportsFor(90);
+    scrollElement.scrollTo({
+      top: clamp(targetY, 0, maximumY),
+      behavior: 'auto'
+    });
+  }
+
+  window.addEventListener('scroll', queueSourceScrollReport, { passive: true });
+  window.addEventListener('resize', queueSourceScrollReport, { passive: true });
 
   function escapeAttribute(value) {
     return String(value)
@@ -357,6 +466,32 @@
       }
     });
 
+    const originalRenderToken = md.renderer.renderToken.bind(md.renderer);
+    md.renderer.renderToken = (tokens, index, options) => {
+      const token = tokens[index];
+      if (token.nesting === 1 && token.map?.length === 2) {
+        token.attrSet('data-source-line-start', String(token.map[0] + 1));
+        token.attrSet('data-source-line-end', String(token.map[1]));
+      }
+      return originalRenderToken(tokens, index, options);
+    };
+
+    for (const ruleName of ['fence', 'code_block']) {
+      const originalBlockRenderer = md.renderer.rules[ruleName];
+      if (!originalBlockRenderer) continue;
+      md.renderer.rules[ruleName] = (tokens, index, options, env, self) => {
+        const token = tokens[index];
+        const rendered = originalBlockRenderer(tokens, index, options, env, self);
+        if (!token.map?.length || !rendered.startsWith('<pre')) return rendered;
+        const start = String(token.map[0] + 1);
+        const end = String(token.map[1]);
+        return rendered.replace(
+          '<pre',
+          `<pre data-source-line-start="${start}" data-source-line-end="${end}"`
+        );
+      };
+    }
+
     if (window.markdownitFootnote) md.use(window.markdownitFootnote);
     md.use(taskListPlugin);
 
@@ -381,7 +516,17 @@
     return DOMPurify.sanitize(html, {
       USE_PROFILES: { html: true },
       ADD_TAGS: ['input'],
-      ADD_ATTR: ['checked', 'disabled', 'type', 'class', 'id', 'aria-label', 'data-line']
+      ADD_ATTR: [
+        'checked',
+        'disabled',
+        'type',
+        'class',
+        'id',
+        'aria-label',
+        'data-line',
+        'data-source-line-start',
+        'data-source-line-end'
+      ]
     });
   }
 
@@ -420,6 +565,45 @@
     button.title = label;
     button.innerHTML = diagramIcons[icon];
     return button;
+  }
+
+  function makeCodeCopyButton(code) {
+    const source = code.textContent || '';
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'code-copy-button';
+    button.setAttribute('aria-label', '复制代码');
+    button.title = '复制代码';
+    button.innerHTML = diagramIcons.copy;
+
+    let resetTimer;
+    button.addEventListener('click', () => {
+      post('copyText', { text: source });
+      button.classList.add('is-copied');
+      button.setAttribute('aria-label', '已复制代码');
+      button.title = '已复制代码';
+      button.innerHTML = diagramIcons.check;
+      clearTimeout(resetTimer);
+      resetTimer = setTimeout(() => {
+        button.classList.remove('is-copied');
+        button.setAttribute('aria-label', '复制代码');
+        button.title = '复制代码';
+        button.innerHTML = diagramIcons.copy;
+      }, 1400);
+    });
+
+    return button;
+  }
+
+  function addCodeCopyButtons() {
+    article.querySelectorAll('pre').forEach(pre => {
+      if (pre.classList.contains('code-block')) return;
+      const code = pre.querySelector(':scope > code');
+      if (!code) return;
+
+      pre.classList.add('code-block');
+      pre.append(makeCodeCopyButton(code));
+    });
   }
 
   function readSVGSize(svg) {
@@ -757,6 +941,13 @@
     for (const [index, code] of blocks.entries()) {
       const source = code.textContent || '';
       const { card, stage, openButton, copySVGButton, saveSVGButton } = makeDiagramCard(source, index);
+      const sourceContainer = code.parentElement;
+      const sourceStart = sourceContainer?.dataset.sourceLineStart;
+      const sourceEnd = sourceContainer?.dataset.sourceLineEnd;
+      if (sourceStart && sourceEnd) {
+        card.dataset.sourceLineStart = sourceStart;
+        card.dataset.sourceLineEnd = sourceEnd;
+      }
       code.parentElement.replaceWith(card);
 
       try {
@@ -821,6 +1012,7 @@
     rewriteRelativeResources();
     await new Promise(resolve => requestAnimationFrame(resolve));
     await renderMermaidBlocks();
+    addCodeCopyButtons();
     if (!findBar.hidden && findInput.value) refreshFind();
   }
 
@@ -882,6 +1074,7 @@
     if (href.startsWith('#')) {
       event.preventDefault();
       const target = document.getElementById(decodeURIComponent(href.slice(1)));
+      suppressSourceScrollReportsFor(450);
       target?.scrollIntoView({ behavior: 'smooth', block: 'start' });
       return;
     }
@@ -906,16 +1099,20 @@
     heading.classList.remove('navigation-target');
     void heading.offsetWidth;
     heading.classList.add('navigation-target');
+    suppressSourceScrollReportsFor(450);
     heading.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
+
+  window.mermarkScrollToSourcePosition = scrollToSourcePosition;
 
   window.mermarkExportHTML = () => {
     const clone = article.cloneNode(true);
     clone.querySelectorAll('mark.mermark-find-match').forEach(mark => {
       mark.replaceWith(document.createTextNode(mark.textContent || ''));
     });
-    clone.querySelectorAll('.diagram-tools, .diagram-navigation, .diagram-interaction-hint')
+    clone.querySelectorAll('.code-copy-button, .diagram-tools, .diagram-navigation, .diagram-interaction-hint')
       .forEach(node => node.remove());
+    clone.querySelectorAll('pre.code-block').forEach(pre => pre.classList.remove('code-block'));
     clone.querySelectorAll('.diagram-viewport').forEach(stage => {
       const svg = stage.querySelector('.diagram-canvas > svg');
       if (!svg) return;

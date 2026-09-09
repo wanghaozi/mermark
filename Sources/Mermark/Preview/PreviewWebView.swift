@@ -8,6 +8,8 @@ struct PreviewWebView: NSViewRepresentable {
     let baseDirectory: URL?
     let fontSize: Double
     let controller: PreviewController
+    let isScrollSyncEnabled: Bool
+    let onSourceScroll: ((SourceScrollPosition) -> Void)?
 
     func makeCoordinator() -> Coordinator {
         Coordinator(controller: controller)
@@ -31,6 +33,8 @@ struct PreviewWebView: NSViewRepresentable {
         context.coordinator.updatePending(markdown: markdown, baseDirectory: baseDirectory)
         context.coordinator.markdownProvider = { markdown }
         context.coordinator.pendingFontSize = fontSize
+        context.coordinator.isScrollSyncEnabled = isScrollSyncEnabled
+        context.coordinator.onSourceScroll = onSourceScroll
         controller.attach(webView)
 
         guard let url = AppResources.url(
@@ -58,6 +62,8 @@ struct PreviewWebView: NSViewRepresentable {
         }
 
         context.coordinator.markdownProvider = { markdown }
+        context.coordinator.isScrollSyncEnabled = isScrollSyncEnabled
+        context.coordinator.onSourceScroll = onSourceScroll
 
         if markdownChanged {
             context.coordinator.scheduleRender()
@@ -91,6 +97,8 @@ struct PreviewWebView: NSViewRepresentable {
         var submittedPayload: (markdown: String, basePath: String)?
         var hasSeenNonEmptyMarkdown = false
         var hasCompletedInitialNonEmptyRender = false
+        var isScrollSyncEnabled = false
+        var onSourceScroll: ((SourceScrollPosition) -> Void)?
 
         init(controller: PreviewController) {
             self.controller = controller
@@ -236,6 +244,13 @@ struct PreviewWebView: NSViewRepresentable {
                 if markdownLength > 0 {
                     hasCompletedInitialNonEmptyRender = true
                 }
+            case "previewScrolled":
+                guard isScrollSyncEnabled else { return }
+                let line = (body["line"] as? NSNumber)?.intValue ?? 1
+                let fraction = (body["fraction"] as? NSNumber)?.doubleValue ?? 0
+                onSourceScroll?(
+                    SourceScrollPosition(line: line, fraction: fraction)
+                )
             case "openLink":
                 guard let href = body["href"] as? String else { return }
                 openLink(href)

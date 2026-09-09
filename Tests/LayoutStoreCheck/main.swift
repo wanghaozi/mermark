@@ -12,15 +12,18 @@ struct LayoutStoreCheck {
         require(initial.viewMode == .split, "default view mode")
         require(initial.showSidebar, "default sidebar visibility")
         require(initial.sidebarSection == .outline, "default sidebar section")
+        require(initial.isLineWrappingEnabled, "default line wrapping")
 
         initial.viewMode = .preview
         initial.showSidebar = false
         initial.sidebarSection = .document
+        initial.isLineWrappingEnabled = false
 
         let restored = WindowLayoutStore(defaults: defaults)
         require(restored.viewMode == .preview, "view mode must be restored")
         require(!restored.showSidebar, "sidebar visibility must be restored")
         require(restored.sidebarSection == .document, "sidebar section must be restored")
+        require(!restored.isLineWrappingEnabled, "line wrapping must be restored")
 
         defaults.removePersistentDomain(forName: suiteName)
         print("Layout store checks passed.")

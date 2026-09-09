@@ -22,6 +22,11 @@ enum MarkdownSyntaxHighlighter {
 
     @MainActor
     static func apply(to textView: NSTextView, baseFontSize: Double = 13) {
+        // AppKit keeps an IME composition as a marked range inside the text
+        // storage. Replacing attributes while that range is active can make
+        // the Chinese/Japanese/Korean candidate text disappear or cancel the
+        // composition, so wait until the committed text change arrives.
+        guard !textView.hasMarkedText() else { return }
         guard let storage = textView.textStorage else { return }
         let source = storage.string
         let fullRange = NSRange(location: 0, length: (source as NSString).length)
