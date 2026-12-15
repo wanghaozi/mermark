@@ -25,8 +25,12 @@ if [[ -f Sources/Mermark/Model/LineIndex.swift ]]; then
   flags+=(-D USE_LINE_INDEX)
 fi
 if [[ -f Sources/Mermark/Editor/HighlightScanner.swift ]]; then
-  sources+=(Sources/Mermark/Editor/HighlightScanner.swift)
+  sources+=(Sources/Mermark/Editor/{HighlightScanner,MarkdownEditorView}.swift Sources/Mermark/Document/MarkdownDocument.swift)
   flags+=(-D USE_HIGHLIGHT_SCANNER)
+fi
+if [[ -f Sources/Mermark/Model/DocumentAnalysis.swift ]]; then
+  sources+=(Sources/Mermark/Model/DocumentAnalysis.swift)
+  flags+=(-D USE_DOCUMENT_ANALYSIS)
 fi
 sources+=(Tests/PerformanceCheck/*.swift)
 export BENCH_BUILD_VERSION="$(plutil -extract CFBundleShortVersionString raw App/Info.plist)-$(plutil -extract CFBundleVersion raw App/Info.plist)"

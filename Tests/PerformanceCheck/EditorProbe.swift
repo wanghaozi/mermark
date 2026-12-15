@@ -52,9 +52,16 @@ func editorProbe(_ fixture: Fixture, count: Int, warmups: Int, baseline: Bool) t
         return result.line + result.column
     }
     measure("outline.full") { _ in MarkdownOutlineParser.headings(in: fixture.text).count }
+    // Keep the pre-optimization algorithm as a stable comparison point.
     measure("statistics.full") { _ in
         fixture.text.count + fixture.text.split { $0.isWhitespace || $0.isPunctuation }.count
     }
+    #if USE_DOCUMENT_ANALYSIS
+    measure("analysis.snapshot") { _ in
+        let result = DocumentSnapshot(text: fixture.text, revision: 1)
+        return result.headings.count + result.characterCount + result.wordCount
+    }
+    #endif
 
     // Exercise committed edits only. No SwiftUI bindings, IME, undo manager or screen painting.
     for (name, offset) in [("start", 0), ("middle", source.length / 2), ("end", source.length)] {

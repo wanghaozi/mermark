@@ -82,7 +82,8 @@ final class PreviewProbe: NSObject, WKScriptMessageHandler {
                         if (!sent && article.offsetHeight > 0) { post('benchBody'); sent = true; }
                         if (\(input.diagrams) === 0) return;
                         const svgs = article.querySelectorAll('.diagram-stage .diagram-canvas > svg');
-                        if (svgs.length === \(input.diagrams) && [...svgs].every(svg => svg.getBoundingClientRect().height > 0))
+                        if (svgs.length === \(input.diagrams) && svgs[0].textContent.includes('\(marker)')
+                            && [...svgs].every(svg => svg.getBoundingClientRect().height > 0))
                             post('benchDiagram');
                         else requestAnimationFrame(frame);
                     }

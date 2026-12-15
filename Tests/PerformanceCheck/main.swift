@@ -49,7 +49,7 @@ struct PerformanceCheck {
         let date = ISO8601DateFormatter().string(from: Date())
         let file = ".build/performance/\(build)-\(date.replacingOccurrences(of: ":", with: ""))-\(suite)-\(mode)-\(getpid()).json"
         var rows: [Measurement] = []
-        var missing = ["realWindow": "未测（独立微基准，不含窗口、输入法、撤销、SwiftUI 绑定和实际屏幕绘制）"]
+        var missing = ["realWindow": "未测（离屏测试不包含实际窗口、输入法候选、SwiftUI 页面刷新和屏幕绘制）"]
         _ = NSApplication.shared
         if suite != "preview" {
             let mixed = [50, 250, 1024].map(Fixture.editor)
@@ -65,6 +65,9 @@ struct PerformanceCheck {
             }
             for input in mixed { try measure(input, stress: false) }
             for input in Fixture.stress() { try measure(input, stress: true) }
+            #if USE_HIGHLIGHT_SCANNER
+            rows += try editingEvents(Fixture.editor(1024), count: count, warmups: min(count, 5))
+            #endif
         }
         if suite != "editor" {
             missing["visiblePreview"] = "未测（离屏 WebKit 以定时器代替动画帧，仅测 DOM 布局，不含生产防抖、真实绘制和屏幕合成）"

@@ -3,6 +3,7 @@ import SwiftUI
 
 struct MarkdownEditorView: NSViewRepresentable {
     @Binding var document: MarkdownDocument
+    @Environment(\.colorScheme) private var colorScheme
     let analysis: DocumentAnalysis
     @Binding var cursor: CursorPosition
     @Binding var scrollRequest: HeadingNavigationRequest?
@@ -17,6 +18,10 @@ struct MarkdownEditorView: NSViewRepresentable {
     }
 
     func makeNSView(context: Context) -> NSScrollView {
+        makeEditor(coordinator: context.coordinator, colorScheme: colorScheme)
+    }
+
+    func makeEditor(coordinator: Coordinator, colorScheme: ColorScheme) -> NSScrollView {
         let scrollView = NSScrollView()
         scrollView.hasVerticalScroller = true
         scrollView.autohidesScrollers = true
@@ -39,7 +44,7 @@ struct MarkdownEditorView: NSViewRepresentable {
         textView.isGrammarCheckingEnabled = false
         textView.textContainerInset = NSSize(width: 18, height: 16)
         textView.font = .monospacedSystemFont(ofSize: CGFloat(fontSize), weight: .regular)
-        textView.textColor = NSColor(srgbRed: 0.14, green: 0.16, blue: 0.18, alpha: 1)
+        textView.textColor = .textColor
         textView.backgroundColor = .textBackgroundColor
         textView.insertionPointColor = .controlAccentColor
         textView.minSize = NSSize(width: 0, height: 0)
@@ -58,13 +63,14 @@ struct MarkdownEditorView: NSViewRepresentable {
         textView.layoutManager?.allowsNonContiguousLayout = true
 
         scrollView.documentView = textView
-        context.coordinator.attach(textView)
-        context.coordinator.currentFontSize = fontSize
-        context.coordinator.lineWrappingEnabled = lineWrappingEnabled
-        context.coordinator.configureLineWrapping(lineWrappingEnabled, in: scrollView)
-        context.coordinator.observeScrollView(scrollView)
+        coordinator.attach(textView)
+        coordinator.currentFontSize = fontSize
+        coordinator.colorScheme = colorScheme
+        coordinator.lineWrappingEnabled = lineWrappingEnabled
+        coordinator.configureLineWrapping(lineWrappingEnabled, in: scrollView)
+        coordinator.observeScrollView(scrollView)
 
-        MarkdownSyntaxHighlighter.apply(to: textView, baseFontSize: fontSize)
+        coordinator.scheduleHighlight(text: document.text, full: true)
         return scrollView
     }
 
@@ -81,29 +87,19 @@ struct MarkdownEditorView: NSViewRepresentable {
             context.coordinator.configureLineWrapping(lineWrappingEnabled, in: scrollView)
         }
 
-        if abs(context.coordinator.currentFontSize - fontSize) > 0.01 {
+        if !textView.hasMarkedText(),
+           context.coordinator.colorScheme != colorScheme || abs(context.coordinator.currentFontSize - fontSize) > 0.01 {
             context.coordinator.currentFontSize = fontSize
+            context.coordinator.colorScheme = colorScheme
             textView.font = .monospacedSystemFont(ofSize: CGFloat(fontSize), weight: .regular)
-            MarkdownSyntaxHighlighter.apply(to: textView, baseFontSize: fontSize)
+            context.coordinator.scheduleHighlight(text: document.text, full: true)
         }
 
         // NSTextView includes an IME's marked composition in its temporary
         // string. Do not replace that text from SwiftUI while the composition
         // is active, or the input method loses its marked range and candidate
         // window state.
-        if !textView.hasMarkedText(), context.coordinator.displayedChangeID != document.changeID {
-            let selection = textView.selectedRange()
-            context.coordinator.displayedChangeID = document.changeID
-            analysis.observe(text: document.text, changeID: document.changeID)
-            textView.string = document.text
-            textView.setSelectedRange(
-                NSRange(
-                    location: min(selection.location, (document.text as NSString).length),
-                    length: 0
-                )
-            )
-            MarkdownSyntaxHighlighter.apply(to: textView, baseFontSize: fontSize)
-        }
+        context.coordinator.syncDocument()
 
         if let request = scrollRequest,
            request.id != context.coordinator.lastHandledRequestID {
@@ -125,13 +121,16 @@ struct MarkdownEditorView: NSViewRepresentable {
         weak var textView: NSTextView?
         weak var scrollView: NSScrollView?
         private var lines = LineIndex("")
-        private var highlightWorkItem: DispatchWorkItem?
+        private var scanner = HighlightScanner()
+        private var dirtyRange: NSRange?
+        private var highlightTask: Task<Void, Never>?
         private var scrollBoundsObserver: NSObjectProtocol?
         private var scrollReportScheduled = false
         private var isApplyingSourceScroll = false
         var lastHandledRequestID: UUID?
         var lastHandledSourceScrollRequestID: UUID?
         var currentFontSize: Double = 13
+        var colorScheme: ColorScheme?
         var lineWrappingEnabled = true
 
         init(parent: MarkdownEditorView) {
@@ -148,10 +147,21 @@ struct MarkdownEditorView: NSViewRepresentable {
         }
 
         func detach() {
-            highlightWorkItem?.cancel()
+            highlightTask?.cancel()
             textView?.textStorage?.delegate = nil
             textView?.delegate = nil
             textView = nil
+        }
+
+        func syncDocument() {
+            guard let textView, !textView.hasMarkedText(), displayedChangeID != parent.document.changeID else { return }
+            let doc = parent.document
+            let selection = textView.selectedRange()
+            displayedChangeID = doc.changeID
+            parent.analysis.observe(text: doc.text, changeID: doc.changeID)
+            textView.string = doc.text
+            textView.setSelectedRange(NSRange(location: min(selection.location, lines.length), length: 0))
+            scheduleHighlight(text: doc.text, full: true)
         }
 
         // Covers typing, undo, IME composition and programmatic replacements.
@@ -164,6 +174,15 @@ struct MarkdownEditorView: NSViewRepresentable {
         ) {
             guard editedMask.contains(.editedCharacters) else { return }
             lines.update(editedRange: editedRange, changeInLength: delta, in: textStorage.mutableString)
+            // Invalidate immediately, including while the IME has marked text.
+            highlightTask?.cancel()
+            if let prior = dirtyRange {
+                let start = min(prior.location, editedRange.location)
+                let end = max(NSMaxRange(editedRange), NSMaxRange(prior) + delta)
+                dirtyRange = NSRange(location: start, length: end - start)
+            } else {
+                dirtyRange = editedRange
+            }
         }
 
         func observeScrollView(_ scrollView: NSScrollView) {
@@ -248,6 +267,22 @@ struct MarkdownEditorView: NSViewRepresentable {
                 return
             }
 
+            // A document reload may arrive while the IME owns the marked range.
+            // Do not overwrite the newer file with the stale editor buffer.
+            guard displayedChangeID == parent.document.changeID else {
+                let draft = textView.string
+                syncDocument()
+                let incomingID = displayedChangeID
+                // Register in the next event, outside AppKit's IME undo group.
+                DispatchQueue.main.async { [weak self, weak textView] in
+                    guard let self, let textView, self.textView === textView,
+                          self.displayedChangeID == incomingID, let undo = textView.undoManager,
+                          draft != self.parent.document.text else { return }
+                    textView.breakUndoCoalescing()
+                    self.registerDraft(draft, with: undo)
+                }
+                return
+            }
             var updated = parent.document
             updated.text = textView.string
             displayedChangeID = updated.changeID
@@ -255,13 +290,71 @@ struct MarkdownEditorView: NSViewRepresentable {
             parent.document = updated
             updateCursor()
 
-            highlightWorkItem?.cancel()
-            let workItem = DispatchWorkItem { [weak textView, weak self] in
-                guard let textView, let self else { return }
-                MarkdownSyntaxHighlighter.apply(to: textView, baseFontSize: self.parent.fontSize)
+            scheduleHighlight(text: updated.text)
+        }
+
+        // A draft is a whole-document replacement. Using insertText here
+        // would coalesce its inverse with the previous input method edit.
+        private func registerDraft(_ draft: String, with undo: UndoManager) {
+            undo.registerUndo(withTarget: self) { editor in
+                guard let view = editor.textView, let manager = view.undoManager,
+                      !view.hasMarkedText() else { return }
+                var doc = editor.parent.document
+                editor.registerDraft(doc.text, with: manager)
+                doc.text = draft
+                editor.parent.document = doc
+                editor.syncDocument()
             }
-            highlightWorkItem = workItem
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.06, execute: workItem)
+            undo.setActionName("恢复组字时的文稿")
+        }
+
+        func scheduleHighlight(text: String, full: Bool = false) {
+            guard let view = textView, !view.hasMarkedText() else { return }
+            highlightTask?.cancel()
+            if full || dirtyRange == nil {
+                dirtyRange = NSRange(location: 0, length: lines.length)
+            }
+            guard let edit = dirtyRange else { return }
+            let revision = parent.analysis.revision
+            var priorityOffset = min(view.selectedRange().location, max(0, lines.length - 1))
+            if full, view.window != nil, !view.visibleRect.isEmpty,
+               let layout = view.layoutManager, let container = view.textContainer {
+                let visible = layout.glyphRange(forBoundingRectWithoutAdditionalLayout: view.visibleRect, in: container)
+                if visible.length > 0 { priorityOffset = layout.characterIndexForGlyph(at: visible.location) }
+            }
+            highlightTask = Task.detached(priority: .userInitiated) { [weak self, scanner] in
+                if !full { try? await Task.sleep(for: .milliseconds(60)) }
+                guard !Task.isCancelled else { return }
+                var next = scanner
+                var patch = next.scan(text: text, dirtyRange: edit, revision: revision)
+                guard !Task.isCancelled else { return }
+                if let first = patch.batches.firstIndex(where: { NSLocationInRange(priorityOffset, $0.range) }) {
+                    patch.batches.swapAt(0, first)
+                }
+                for batch in patch.batches {
+                    guard !Task.isCancelled, await self?.apply(batch, covering: patch.range) == true else { return }
+                    await Task.yield()
+                }
+                await self?.finishHighlight(next, revision: revision)
+            }
+        }
+
+        private func apply(_ batch: HighlightPatch.Batch, covering range: NSRange) -> Bool {
+            guard !Task.isCancelled, let textView, !textView.hasMarkedText(),
+                  displayedChangeID == parent.document.changeID else { return false }
+            // If a new edit interrupts this patch, repaint the entire affected
+            // region before accepting the scanner as the next incremental base.
+            dirtyRange = range
+            return MarkdownSyntaxHighlighter.apply(
+                batch, to: textView, revision: parent.analysis.revision, baseFontSize: currentFontSize
+            )
+        }
+
+        private func finishHighlight(_ next: HighlightScanner, revision: UInt64) {
+            guard !Task.isCancelled, let textView, !textView.hasMarkedText(),
+                  revision == parent.analysis.revision else { return }
+            scanner = next
+            dirtyRange = nil
         }
 
         private func scheduleSourceScrollReport() {

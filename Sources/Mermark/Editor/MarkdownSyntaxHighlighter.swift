@@ -1,35 +1,24 @@
 import AppKit
 
+@MainActor
 enum MarkdownSyntaxHighlighter {
-    private struct Rule {
-        let pattern: String
-        let options: NSRegularExpression.Options
-        let attributes: [NSAttributedString.Key: Any]
-        let captureGroup: Int
-
-        init(
-            _ pattern: String,
-            options: NSRegularExpression.Options = [],
-            attributes: [NSAttributedString.Key: Any],
-            captureGroup: Int = 0
-        ) {
-            self.pattern = pattern
-            self.options = options
-            self.attributes = attributes
-            self.captureGroup = captureGroup
+    // Synchronous reference path for fixtures and benchmarks. Live editors
+    // prepare their patches off the main thread and apply one batch at a time.
+    static func apply(to textView: NSTextView, baseFontSize: Double = 13) {
+        guard !textView.hasMarkedText(), let storage = textView.textStorage else { return }
+        var scanner = HighlightScanner()
+        let patch = scanner.scan(text: storage.string, dirtyRange: NSRange(location: 0, length: storage.length), revision: 0)
+        for batch in patch.batches {
+            apply(batch, to: textView, revision: 0, baseFontSize: baseFontSize)
         }
     }
 
-    @MainActor
-    static func apply(to textView: NSTextView, baseFontSize: Double = 13) {
-        // AppKit keeps an IME composition as a marked range inside the text
-        // storage. Replacing attributes while that range is active can make
-        // the Chinese/Japanese/Korean candidate text disappear or cancel the
-        // composition, so wait until the committed text change arrives.
-        guard !textView.hasMarkedText() else { return }
-        guard let storage = textView.textStorage else { return }
-        let source = storage.string
-        let fullRange = NSRange(location: 0, length: (source as NSString).length)
+    @discardableResult
+    static func apply(_ batch: HighlightPatch.Batch, to textView: NSTextView,
+                      revision: UInt64, baseFontSize: Double = 13) -> Bool {
+        guard batch.revision == revision, !textView.hasMarkedText(),
+              let storage = textView.textStorage, NSMaxRange(batch.range) <= storage.length
+        else { return false }
         let size = CGFloat(baseFontSize)
         let baseFont = NSFont.monospacedSystemFont(ofSize: size, weight: .regular)
         let boldFont = NSFont.monospacedSystemFont(ofSize: size, weight: .semibold)
@@ -56,72 +45,38 @@ enum MarkdownSyntaxHighlighter {
             ? NSColor(srgbRed: 0.35, green: 0.82, blue: 0.85, alpha: 1)
             : NSColor(srgbRed: 0.00, green: 0.45, blue: 0.48, alpha: 1)
 
-        let rules = [
-            Rule(
-                #"(?m)^(#{1,6})(\s+.*)$"#,
-                attributes: [.foregroundColor: blue, .font: boldFont]
-            ),
-            Rule(
-                #"(?m)^\s*(```|~~~).*$"#,
-                attributes: [.foregroundColor: purple]
-            ),
-            Rule(
-                #"(?m)^\s*(?:[-+*]|\d+\.)\s+"#,
-                attributes: [.foregroundColor: orange]
-            ),
-            Rule(
-                #"(?m)^\s*>\s?"#,
-                attributes: [.foregroundColor: green]
-            ),
-            Rule(
-                #"(`+)([^`]|(?!(?<!`)\1(?!`)))*?\1"#,
-                attributes: [.foregroundColor: pink]
-            ),
-            Rule(
-                #"!?\[[^\]]*\]\([^\)]+\)"#,
-                attributes: [.foregroundColor: blue]
-            ),
-            Rule(
-                #"(?m)^\s*\|.*\|\s*$"#,
-                attributes: [.foregroundColor: teal]
-            ),
-            Rule(
-                #"(?m)^\s*(?:graph|flowchart|sequenceDiagram|classDiagram|stateDiagram(?:-v2)?|erDiagram|gantt|pie|mindmap|timeline)\b.*$"#,
-                attributes: [.foregroundColor: purple]
-            ),
-            Rule(
-                #"-->|---|-.->|==>"#,
-                attributes: [.foregroundColor: green]
-            )
-        ]
-
-        let selectedRanges = textView.selectedRanges
-        storage.beginEditing()
-        storage.setAttributes(
-            [
-                .font: baseFont,
-                .foregroundColor: baseColor
-            ],
-            range: fullRange
-        )
-
-        for rule in rules {
-            guard let expression = try? NSRegularExpression(pattern: rule.pattern, options: rule.options) else {
-                continue
-            }
-            expression.enumerateMatches(in: source, range: fullRange) { match, _, _ in
-                guard let match else { return }
-                let range = match.range(at: rule.captureGroup)
-                guard range.location != NSNotFound else { return }
-                storage.addAttributes(rule.attributes, range: range)
+        let base: [NSAttributedString.Key: Any] = [.font: baseFont, .foregroundColor: baseColor]
+        if batch.spans.isEmpty {
+            var effective = NSRange()
+            let attributes = storage.attributes(at: batch.range.location, effectiveRange: &effective)
+            if NSMaxRange(effective) >= NSMaxRange(batch.range),
+               attributes[.font] as? NSFont == baseFont,
+               attributes[.foregroundColor] as? NSColor == baseColor {
+                return true
             }
         }
-
+        storage.beginEditing()
+        storage.addAttributes(base, range: batch.range)
+        for span in batch.spans {
+            let color: NSColor
+            switch span.style {
+            case .heading:
+                color = blue
+                storage.addAttribute(.font, value: boldFont, range: span.range)
+            case .purple: color = purple
+            case .list: color = orange
+            case .green: color = green
+            case .code: color = pink
+            case .link: color = blue
+            case .table: color = teal
+            }
+            storage.addAttribute(.foregroundColor, value: color, range: span.range)
+        }
         storage.endEditing()
-        textView.selectedRanges = selectedRanges
-        textView.typingAttributes = [
-            .font: baseFont,
-            .foregroundColor: baseColor
-        ]
+        if NSLocationInRange(textView.selectedRange().location, batch.range)
+            || NSMaxRange(batch.range) == storage.length {
+            textView.typingAttributes = base
+        }
+        return true
     }
 }
