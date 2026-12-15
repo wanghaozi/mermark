@@ -66,31 +66,36 @@ enum MarkdownOutlineParser {
         var result: [OutlineItem] = []
         var inFence = false
 
-        for (offset, line) in source.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
-            let raw = String(line)
-            let trimmed = raw.trimmingCharacters(in: .whitespaces)
+        var number = 0
+        source.enumerateLines { raw, stop in
+            if Task.isCancelled {
+                stop = true
+                return
+            }
+            number += 1
+            let trimmed = raw.drop(while: { $0.isWhitespace })
 
             if trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") {
                 inFence.toggle()
-                continue
+                return
             }
-            guard !inFence else { continue }
+            guard !inFence else { return }
 
             let hashes = raw.prefix { $0 == "#" }.count
-            guard (1...6).contains(hashes) else { continue }
+            guard (1...6).contains(hashes) else { return }
             let index = raw.index(raw.startIndex, offsetBy: hashes)
-            guard index < raw.endIndex, raw[index] == " " else { continue }
+            guard index < raw.endIndex, raw[index] == " " else { return }
 
             let title = String(raw[raw.index(after: index)...])
                 .trimmingCharacters(in: .whitespaces)
-            guard !title.isEmpty else { continue }
+            guard !title.isEmpty else { return }
 
             result.append(
                 OutlineItem(
-                    id: "\(offset + 1)-\(title)",
+                    id: "\(number)-\(title)",
                     level: hashes,
                     title: title,
-                    line: offset + 1
+                    line: number
                 )
             )
         }

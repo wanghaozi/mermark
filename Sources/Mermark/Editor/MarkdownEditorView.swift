@@ -2,7 +2,8 @@ import AppKit
 import SwiftUI
 
 struct MarkdownEditorView: NSViewRepresentable {
-    @Binding var text: String
+    @Binding var document: MarkdownDocument
+    let analysis: DocumentAnalysis
     @Binding var cursor: CursorPosition
     @Binding var scrollRequest: HeadingNavigationRequest?
     @Binding var sourceScrollRequest: SourceScrollRequest?
@@ -24,7 +25,7 @@ struct MarkdownEditorView: NSViewRepresentable {
 
         let initialEditorSize = NSSize(width: 640, height: 480)
         let textView = NSTextView(frame: NSRect(origin: .zero, size: initialEditorSize))
-        textView.string = text
+        textView.string = document.text
         textView.isRichText = false
         textView.importsGraphics = false
         textView.allowsUndo = true
@@ -90,12 +91,14 @@ struct MarkdownEditorView: NSViewRepresentable {
         // string. Do not replace that text from SwiftUI while the composition
         // is active, or the input method loses its marked range and candidate
         // window state.
-        if !textView.hasMarkedText(), textView.string != text {
+        if !textView.hasMarkedText(), context.coordinator.displayedChangeID != document.changeID {
             let selection = textView.selectedRange()
-            textView.string = text
+            context.coordinator.displayedChangeID = document.changeID
+            analysis.observe(text: document.text, changeID: document.changeID)
+            textView.string = document.text
             textView.setSelectedRange(
                 NSRange(
-                    location: min(selection.location, (text as NSString).length),
+                    location: min(selection.location, (document.text as NSString).length),
                     length: 0
                 )
             )
@@ -118,6 +121,7 @@ struct MarkdownEditorView: NSViewRepresentable {
     @MainActor
     final class Coordinator: NSObject, NSTextViewDelegate, @preconcurrency NSTextStorageDelegate {
         var parent: MarkdownEditorView
+        var displayedChangeID: UUID?
         weak var textView: NSTextView?
         weak var scrollView: NSScrollView?
         private var lines = LineIndex("")
@@ -136,6 +140,8 @@ struct MarkdownEditorView: NSViewRepresentable {
 
         func attach(_ view: NSTextView) {
             textView = view
+            displayedChangeID = parent.document.changeID
+            parent.analysis.observe(text: parent.document.text, changeID: parent.document.changeID)
             lines = LineIndex(view.string as NSString)
             view.textStorage?.delegate = self
             view.delegate = self
@@ -242,7 +248,11 @@ struct MarkdownEditorView: NSViewRepresentable {
                 return
             }
 
-            parent.text = textView.string
+            var updated = parent.document
+            updated.text = textView.string
+            displayedChangeID = updated.changeID
+            parent.analysis.observe(text: updated.text, changeID: updated.changeID)
+            parent.document = updated
             updateCursor()
 
             highlightWorkItem?.cancel()

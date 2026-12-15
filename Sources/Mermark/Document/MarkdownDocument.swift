@@ -17,7 +17,12 @@ struct MarkdownDocument: FileDocument {
         [.mermarkMarkdown]
     }
 
-    var text: String
+    // A new file read and an undo can both replace the entire document.
+    // Compare the token on view updates instead of comparing large strings.
+    private(set) var changeID = UUID()
+    var text: String {
+        didSet { changeID = UUID() }
+    }
 
     init(text: String = MarkdownDocument.welcomeDocument) {
         self.text = text

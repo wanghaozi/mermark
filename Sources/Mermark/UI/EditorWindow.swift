@@ -8,6 +8,7 @@ struct EditorWindow: View {
     @ObservedObject var recentDocuments: RecentDocumentsStore
 
     @EnvironmentObject private var layoutStore: WindowLayoutStore
+    @StateObject private var analysis = DocumentAnalysis()
     @State private var cursor = CursorPosition()
     @State private var headingNavigationRequest: HeadingNavigationRequest?
     @State private var editorScrollRequest: SourceScrollRequest?
@@ -16,7 +17,7 @@ struct EditorWindow: View {
     @StateObject private var previewController = PreviewController()
 
     private var outline: [OutlineItem] {
-        MarkdownOutlineParser.headings(in: document.text)
+        analysis.snapshot.headings
     }
 
     private var fileName: String {
@@ -28,7 +29,7 @@ struct EditorWindow: View {
     }
 
     private var wordCount: Int {
-        document.text.split { $0.isWhitespace || $0.isPunctuation }.count
+        analysis.snapshot.wordCount
     }
 
     var body: some View {
@@ -43,7 +44,12 @@ struct EditorWindow: View {
         .navigationTitle(fileName)
         .onAppear {
             rememberFileIfNeeded()
+            analysis.observe(text: document.text, changeID: document.changeID)
         }
+        .onChange(of: document.changeID) { _ in
+            analysis.observe(text: document.text, changeID: document.changeID)
+        }
+        .onDisappear { analysis.cancel() }
         .onChange(of: fileURL) { _ in
             rememberFileIfNeeded()
         }
@@ -144,7 +150,8 @@ struct EditorWindow: View {
         VStack(spacing: 0) {
             editorPaneHeader
             MarkdownEditorView(
-                text: $document.text,
+                document: $document,
+                analysis: analysis,
                 cursor: $cursor,
                 scrollRequest: $headingNavigationRequest,
                 sourceScrollRequest: $editorScrollRequest,
@@ -280,7 +287,7 @@ struct EditorWindow: View {
                     .padding()
                 } else {
                     ScrollView {
-                        VStack(alignment: .leading, spacing: 2) {
+                        LazyVStack(alignment: .leading, spacing: 2) {
                             ForEach(outline) { item in
                                 outlineRow(item)
                             }
@@ -309,7 +316,7 @@ struct EditorWindow: View {
 
                     Divider()
 
-                    LabeledContent("字符", value: "\(document.text.count)")
+                    LabeledContent("字符", value: "\(analysis.snapshot.characterCount)")
                     LabeledContent("词数", value: "\(wordCount)")
                     LabeledContent("标题", value: "\(outline.count)")
                     Spacer()
@@ -338,6 +345,7 @@ struct EditorWindow: View {
     }
 
     private func requestHeadingNavigation(to item: OutlineItem) {
+        guard analysis.snapshot.revision == analysis.revision else { return }
         let request = HeadingNavigationRequest(line: item.line, title: item.title)
         withAnimation(.easeInOut(duration: 0.16)) {
             selectedHeadingID = item.id
