@@ -10,7 +10,7 @@
 
 **设计依据**　[产品设计第 3、5、7、11 节](../PRODUCT_DESIGN.md) · [开发指南](../docs/DEVELOPMENT.md) · [当前功能与构建说明](../README.md)
 
-**计划日期**　2026-12-15　　**基线版本**　0.2.5（7）　　**状态**　待实施。0.2.5 已修复反引号匹配卡死，以下性能改造尚未发布。
+**计划日期**　2026-12-15　　**基线版本**　0.2.5（7）　　**状态**　第一阶段已在本地分支实现，尚未发布。[查看实测数据和待复测项](mermark-performance-phase1-results.md)。第二、三阶段未开始。
 
 ## 实施顺序
 
@@ -41,7 +41,7 @@
 
 ## 2. 目标与验收口径
 
-[产品设计第 11 节](../PRODUCT_DESIGN.md)已有明确目标。下表将其与本轮建议分开。测试规模、计时边界和统计方法为本计划建议，尚待任务 0 建立基线。
+[产品设计第 11 节](../PRODUCT_DESIGN.md)已有明确目标。下表将其与本轮建议分开。测试规模、计时边界和统计方法为本计划建议。任务 0 已建立离屏基线，屏幕显示延迟另行测量。
 
 | 来源 | 场景 | 目标与测量方式 |
 |---|---|---|
@@ -85,11 +85,12 @@
 
 **接口**　脚本提供 `./scripts/benchmark.sh --suite editor`、`--suite preview` 与 `--suite all`。各套件向 `.build/performance/` 写入按版本和时间区分的 JSON 报告。报告区分微基准和真实窗口测量。
 
-- [ ] 写 `testReportCoverage`，断言缺少样本字节数、构建版本、操作名、有效样本数、超时数或原始耗时数组时拒绝报告。用一份缺失耗时的报告确认测试失败。
-- [ ] 固定样本生成器。每节含一个二级标题、六段中英文正文、两个列表项、一处链接和一个 Swift 围栏。生成约 50 KB、250 KB、1 MB 三档，另加 10 MB、10 万行、超长单行及 0、1、20 张图的样本。
-- [ ] 用优化构建分别计时编辑操作与原生高亮、统计、预览提交、正文绘制和图表绘制。由原生侧以同一单调时钟计算起止时间，按修订号关联 WebKit 回执。每个超时样本保留失败状态。
-- [ ] 执行 `./scripts/benchmark.sh --suite all`，检查两次运行的样本校验值一致、各档结果齐全。未接入的测量显示“未测”，不得填零。保存改动前的基线。
-- [ ] 单独提交基准工具与样本生成器，提交说明建议为 `test: add repeatable editor and preview benchmarks`。
+- [x] 写 `testReportCoverage`，断言缺少样本字节数、构建版本、操作名、有效样本数、超时数或原始耗时数组时拒绝报告。用一份缺失耗时的报告确认测试失败。
+- [x] 固定样本生成器。每节含一个二级标题、六段中英文正文、两个列表项、一处链接和一个 Swift 围栏。生成约 50 KB、250 KB、1 MB 三档，另加 10 MB、10 万行、超长单行及 0、1、20 张图的样本。
+- [x] 用优化构建分别计时编辑操作与原生高亮、统计、预览提交、正文与图表的离屏布局。由原生侧以同一单调时钟计算起止时间，按修订号关联 WebKit 回执。每个超时样本保留失败状态。
+- [ ] 单独补测正文和图表在真实窗口的绘制帧与生产防抖，列入第二阶段验收。
+- [x] 执行 `./scripts/benchmark.sh --suite all`，检查两次运行的样本校验值一致、各档结果齐全。未接入的测量显示“未测”，不得填零。保存改动前的基线。
+- [x] 单独提交基准工具与样本生成器，提交说明建议为 `test: add repeatable editor and preview benchmarks`。
 
 ### 任务 1 · 让行列定位和跳转共用行索引
 
@@ -97,11 +98,11 @@
 
 **接口**　`LineIndex.init(_ text: NSString)`、`position(atUTF16 offset: Int, in text: NSString) -> CursorPosition`、`start(ofLine line: Int) -> Int`、`mutating func replace(_ oldRange: NSRange, with replacement: String, in updatedText: NSString)`。行列从 1 开始，偏移从 0 开始。
 
-- [ ] 写 `testUnicodeAndNewlines` 与 `testEditsMatchFullRebuild`。输入 `甲🙂\r\n乙\n`，断言行首为 `[0, 5, 7]`，偏移 3 为第 1 行第 3 列。覆盖插入换行、删除 CRLF 的一半、尾部空行、组合字符、粘贴和撤销。
-- [ ] 将检查接入 `./scripts/check.sh`，确认旧版缺少该接口或用例失败。记录旧版文末查询基线。
-- [ ] 初始化时记录 UTF-16 行首，查询用二分，列数只计算当前行到光标的字素簇。替换时重扫改动及相邻换行边界，修正后续偏移。全文替换或无法确认变更范围时重建。索引更新要早于对应选区查询。
-- [ ] 运行 `./scripts/check.sh` 和 `./scripts/benchmark.sh --suite editor`。逐次编辑结果须等于独立全量重建，约 1 MB 样本行列查询 P95 < 1 ms。单列文首插入与超长单行耗时，防止把查询成本转移给编辑。
-- [ ] 单独提交行索引、编辑器接入和测试，建议 `perf: index line starts for cursor and navigation`。
+- [x] 写 `testUnicodeAndNewlines` 与 `testEditsMatchFullRebuild`。输入 `甲🙂\r\n乙\n`，断言行首为 `[0, 5, 7]`，偏移 3 为第 1 行第 3 列。覆盖插入换行、删除 CRLF 的一半、尾部空行、组合字符、粘贴和撤销。
+- [x] 将检查接入 `./scripts/check.sh`，确认旧版缺少该接口或用例失败。记录旧版文末查询基线。
+- [x] 初始化时记录 UTF-16 行首，查询用二分，列数只计算当前行到光标的字素簇。替换时重扫改动及相邻换行边界，修正后续偏移。全文替换或无法确认变更范围时重建。索引更新要早于对应选区查询。
+- [x] 运行 `./scripts/check.sh` 和 `./scripts/benchmark.sh --suite editor`。逐次编辑结果须等于独立全量重建，约 1 MB 样本行列查询 P95 < 1 ms。单列文首插入与超长单行耗时，防止把查询成本转移给编辑。
+- [x] 单独提交行索引、编辑器接入和测试，建议 `perf: index line starts for cursor and navigation`。
 
 ### 任务 2 · 大纲和字数按文档修订号缓存
 
@@ -109,11 +110,12 @@
 
 **接口**　每个文档持有 `DocumentAnalysis`，以 `submit(text: String, revision: UInt64)` 提交已确认文本，以 `snapshot` 提供同一修订号的 `headings: [OutlineItem]`、`characterCount: Int` 和 `wordCount: Int`。修订号按文档递增，后续高亮和预览共用。
 
-- [ ] 写 `testAnalysisReuse`，同一版本请求 100 次只解析一次。写 `testLateResult`，两个窗口使用相同修订号，互不覆盖。旧任务晚到时仍显示新版本标题。
-- [ ] 运行 `./scripts/check.sh`，确认缓存检查在现有逐次计算的实现上不通过。
-- [ ] 在首次载入及正文确认变更时更新修订号，外部替换和撤销也要更新。后台按最新快照计算，主线程只发布匹配结果。侧栏、状态栏共用快照，光标、悬停、滚动及换肤均不触发计算。
-- [ ] 运行 `./scripts/check.sh`。在双窗口来回切换并移动光标 100 次，确认解析计数不增长。修改标题后，大纲跳转与当前行号一致。
-- [ ] 单独提交文档分析与测试，建议 `perf: reuse outline and counts by document revision`。
+- [x] 写 `testAnalysisReuse`，同一版本请求 100 次只解析一次。写 `testLateResult`，两个窗口使用相同修订号，互不覆盖。旧任务晚到时仍显示新版本标题。
+- [x] 运行 `./scripts/check.sh`，确认缓存检查在现有逐次计算的实现上不通过。
+- [x] 在首次载入及正文确认变更时更新修订号，外部替换和撤销也要更新。后台按最新快照计算，主线程只发布匹配结果。侧栏、状态栏共用快照，光标、悬停、滚动及换肤均不触发计算。
+- [x] 运行 `./scripts/check.sh`。验证两份文稿的修订号互相隔离，重复请求 100 次只解析一次，移动光标 100 次后修订号不变。
+- [x] 在两个离屏 NSWindow 间交替移动光标 100 次，复核解析次数。修改标题所在行后，通过大纲行号调用编辑器跳转并核对定位。
+- [x] 单独提交文档分析与测试，建议 `perf: reuse outline and counts by document revision`。
 
 ### 任务 3 · 增量高亮与窗口恢复
 
@@ -121,12 +123,12 @@
 
 **接口**　`HighlightScanner.scan(text: String, dirtyRange: NSRange, revision: UInt64) -> HighlightPatch`。结果包含修订号、需要重置的 UTF-16 范围、标记类型与区间。后台侧不持有 NSTextView、字体或颜色。窗口关闭时取消任务。
 
-- [ ] 在既有反引号用例上增加 `testPatchMatchesFullScan`、`testIgnoreStalePatch`、`testMarkedTextUnchanged`。插入或删除围栏后，局部结果须与全量扫描一致，旧版本和组字中的补丁均不写入。
-- [ ] 执行 `./scripts/check.sh`，确认新检查能捕获全文重设或旧补丁覆盖。保留已有 5 秒超时保护。
-- [ ] 复用已编译的规则，先处理可视区和变化行，跨行语法向前定位到可靠边界，向后扫描到解析状态与旧结果重新一致。边界不确定时允许后台全量重算。合并待处理范围，丢弃过期结果。
-- [ ] 首次打开先显示可编辑文本，主线程分批应用必要的样式差异，保留选区、撤销和滚动位置。提交前再次检查文档身份、修订号及 `hasMarkedText()`。中文输入确认后再调度。
-- [ ] 执行 `./scripts/check.sh` 和编辑基准。在独立测试配置中恢复 4 个窗口，分别放入普通文档、未闭合反引号、含嵌套反引号的代码块、10 MB 长文档。验证都可输入，记录首个可编辑窗口及全部就绪时间，关闭窗口后无回写。
-- [ ] 单独提交增量高亮和恢复测试，建议 `perf: apply revision-safe highlighting patches`。
+- [x] 在既有反引号用例上增加 `testPatchMatchesFullScan`、`testIgnoreStalePatch`、`testMarkedTextUnchanged`。插入或删除围栏后，局部结果须与全量扫描一致，旧版本和组字中的补丁均不写入。
+- [x] 执行 `./scripts/check.sh`，确认新检查能捕获全文重设或旧补丁覆盖。保留已有 5 秒超时保护。
+- [x] 复用已编译的规则，先处理可视区和变化行，跨行语法向前定位到可靠边界，向后扫描到解析状态与旧结果重新一致。边界不确定时允许后台全量重算。合并待处理范围，丢弃过期结果。
+- [x] 首次打开先显示可编辑文本，主线程分批应用必要的样式差异，保留选区、撤销和滚动位置。提交前再次检查文档身份、修订号及 `hasMarkedText()`。中文输入确认后再调度。
+- [x] 执行 `./scripts/check.sh` 和编辑基准。在独立测试配置中恢复 4 个窗口，分别放入普通文档、未闭合反引号、含嵌套反引号的代码块、10 MB 长文档。验证都可输入，记录首个可编辑窗口及全部就绪时间，关闭窗口后无回写。
+- [x] 单独提交增量高亮和恢复测试，建议 `perf: apply revision-safe highlighting patches`。
 
 **第一阶段验收**　复测第 2 节的启动、打开、输入、行列、空闲和大文档指标。若长文档仍卡顿，单独测量全文字符串转换、SwiftUI 绑定和文本布局后再决定是否调整文本存储。
 
