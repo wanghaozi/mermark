@@ -36,8 +36,27 @@ struct LineIndex {
         let start = starts[number - 1]
         // A caret between CR and LF is still at the end of the previous line.
         if end > start, text.character(at: end - 1) == 0x0D { end -= 1 }
-        let prefix = text.substring(with: NSRange(location: start, length: end - start))
-        return CursorPosition(line: number, column: prefix.count + 1)
+        let range = NSRange(location: start, length: end - start)
+        if range.length > 4096, Self.hasSimpleColumns(in: text, range: range) {
+            return CursorPosition(line: number, column: range.length + 1)
+        }
+        return CursorPosition(line: number, column: text.substring(with: range).count + 1)
+    }
+
+    // For very long unwrapped lines, avoid allocating the entire prefix.
+    // Only these standalone scalars are known to have one column per UTF-16
+    // unit here. Even a single combining mark requires counting full clusters.
+    private static func hasSimpleColumns(in text: NSString, range: NSRange) -> Bool {
+        var buffer = [unichar](repeating: 0, count: 4096)
+        for base in stride(from: range.location, to: NSMaxRange(range), by: buffer.count) {
+            let n = min(buffer.count, NSMaxRange(range) - base)
+            text.getCharacters(&buffer, range: NSRange(location: base, length: n))
+            for i in 0..<n {
+                let unit = buffer[i]
+                if unit > 0x7F && !(0x4E00...0x9FFF).contains(unit) { return false }
+            }
+        }
+        return true
     }
 
     mutating func replace(_ oldRange: NSRange, with replacement: String, in updatedText: NSString) {

@@ -6,8 +6,26 @@ enum LineIndexCheck {
         testUnicodeAndNewlines()
         testEditsMatchFullRebuild()
         testChunkBoundaries()
+        testLongColumns()
         testRandomEdits()
         print("Line index checks passed.")
+    }
+
+    static func testLongColumns() {
+        let long = String(repeating: "中文ab", count: 131072)
+        let text = long as NSString
+        let index = LineIndex(text)
+        let start = DispatchTime.now().uptimeNanoseconds
+        for i in 0..<10 {
+            precondition(index.position(atUTF16: text.length - i, in: text).column == text.length - i + 1)
+        }
+        let ms = Double(DispatchTime.now().uptimeNanoseconds - start) / 1e6
+        print("Long line: \(ms) ms for 10 queries")
+        for tail in ["🙂", "\u{301}", "e\u{301}", "👨‍👩‍👧‍👦"] {
+            let mixed = long + tail
+            let value = mixed as NSString
+            precondition(LineIndex(value).position(atUTF16: value.length, in: value).column == mixed.count + 1)
+        }
     }
 
     static func testUnicodeAndNewlines() {

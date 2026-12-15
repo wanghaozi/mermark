@@ -5,6 +5,26 @@ private actor Counter {
     func record() { count += 1 }
 }
 
+private actor AnalysisGate {
+    private var release: CheckedContinuation<Void, Never>?
+    private var ready: CheckedContinuation<Void, Never>?
+
+    func pause() async {
+        await withCheckedContinuation { continuation in
+            release = continuation
+            ready?.resume()
+            ready = nil
+        }
+    }
+    func waitForEntry() async {
+        if release == nil { await withCheckedContinuation { ready = $0 } }
+    }
+    func resume() {
+        release?.resume()
+        release = nil
+    }
+}
+
 @main
 struct DocumentAnalysisCheck {
     @MainActor static func main() async {
@@ -38,21 +58,22 @@ struct DocumentAnalysisCheck {
     }
 
     @MainActor static func testLateResult() async {
-        let (stream, gate) = AsyncStream<Void>.makeStream()
+        let gate = AnalysisGate()
         let first = DocumentAnalysis { text, revision in
             if revision == 1 {
-                for await _ in stream { break }
+                await gate.pause()
             }
             return DocumentSnapshot(text: text, revision: revision)
         }
         let second = DocumentAnalysis()
         first.submit(text: "# Old", revision: 1)
         let old = first.pending
+        await gate.waitForEntry()
         first.submit(text: "正文\n## New", revision: 2)
         second.submit(text: "# Separate", revision: 2)
         await first.pending?.value
         await second.pending?.value
-        gate.finish()
+        await gate.resume()
         await old?.value
         precondition(first.snapshot.headings.first?.title == "New")
         precondition(first.snapshot.headings.first?.line == 2)
