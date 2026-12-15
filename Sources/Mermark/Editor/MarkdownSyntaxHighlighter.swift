@@ -16,7 +16,7 @@ enum MarkdownSyntaxHighlighter {
     @discardableResult
     static func apply(_ batch: HighlightPatch.Batch, to textView: NSTextView,
                       revision: UInt64, baseFontSize: Double = 13) -> Bool {
-        guard batch.revision == revision, !textView.hasMarkedText(),
+        guard batch.revision == revision, batch.range.length > 0, !textView.hasMarkedText(),
               let storage = textView.textStorage, NSMaxRange(batch.range) <= storage.length
         else { return false }
         let size = CGFloat(baseFontSize)
@@ -56,7 +56,13 @@ enum MarkdownSyntaxHighlighter {
             }
         }
         storage.beginEditing()
-        storage.addAttributes(base, range: batch.range)
+        if textView.isRichText {
+            storage.addAttributes(base, range: batch.range)
+        } else {
+            // Reset the editor's styles in one operation. Merging attributes
+            // walks and rewrites every font-fallback run in mixed-script text.
+            storage.setAttributes(base, range: batch.range)
+        }
         for span in batch.spans {
             let color: NSColor
             switch span.style {

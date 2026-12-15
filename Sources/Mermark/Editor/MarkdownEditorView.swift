@@ -22,15 +22,15 @@ struct MarkdownEditorView: NSViewRepresentable {
     }
 
     func makeEditor(coordinator: Coordinator, colorScheme: ColorScheme) -> NSScrollView {
-        let scrollView = NSScrollView()
+        let initialEditorSize = NSSize(width: 640, height: 480)
+        let scrollView = NSScrollView(frame: NSRect(origin: .zero, size: initialEditorSize))
         scrollView.hasVerticalScroller = true
         scrollView.autohidesScrollers = true
         scrollView.drawsBackground = true
         scrollView.backgroundColor = .textBackgroundColor
 
-        let initialEditorSize = NSSize(width: 640, height: 480)
-        let textView = NSTextView(frame: NSRect(origin: .zero, size: initialEditorSize))
-        textView.string = document.text
+        let textView = NSTextView(usingTextLayoutManager: true)
+        textView.setFrameSize(initialEditorSize)
         textView.isRichText = false
         textView.importsGraphics = false
         textView.allowsUndo = true
@@ -47,6 +47,8 @@ struct MarkdownEditorView: NSViewRepresentable {
         textView.textColor = .textColor
         textView.backgroundColor = .textBackgroundColor
         textView.insertionPointColor = .controlAccentColor
+        coordinator.currentFontSize = fontSize
+        (textView.textLayoutManager?.textContentManager as? NSTextContentStorage)?.delegate = coordinator
         textView.minSize = NSSize(width: 0, height: 0)
         textView.maxSize = NSSize(
             width: CGFloat.greatestFiniteMagnitude,
@@ -60,11 +62,10 @@ struct MarkdownEditorView: NSViewRepresentable {
             height: CGFloat.greatestFiniteMagnitude
         )
         textView.textContainer?.widthTracksTextView = true
-        textView.layoutManager?.allowsNonContiguousLayout = true
+        textView.string = document.text
 
         scrollView.documentView = textView
         coordinator.attach(textView)
-        coordinator.currentFontSize = fontSize
         coordinator.colorScheme = colorScheme
         coordinator.lineWrappingEnabled = lineWrappingEnabled
         coordinator.configureLineWrapping(lineWrappingEnabled, in: scrollView)
@@ -115,7 +116,10 @@ struct MarkdownEditorView: NSViewRepresentable {
     }
 
     @MainActor
-    final class Coordinator: NSObject, NSTextViewDelegate, @preconcurrency NSTextStorageDelegate {
+    final class Coordinator: NSObject, NSTextViewDelegate,
+                             @preconcurrency NSTextStorageDelegate, @preconcurrency NSTextContentStorageDelegate {
+        private static let longParagraphThreshold = 32_768
+        private static let hanCharacters = CharacterSet(charactersIn: "\u{4E00}"..."\u{9FFF}")
         var parent: MarkdownEditorView
         var displayedChangeID: UUID?
         weak var textView: NSTextView?
@@ -123,6 +127,7 @@ struct MarkdownEditorView: NSViewRepresentable {
         private var lines = LineIndex("")
         private var scanner = HighlightScanner()
         private var dirtyRange: NSRange?
+        private var pendingHistoryEdit = false
         private var highlightTask: Task<Void, Never>?
         private var scrollBoundsObserver: NSObjectProtocol?
         private var scrollReportScheduled = false
@@ -144,13 +149,39 @@ struct MarkdownEditorView: NSViewRepresentable {
             lines = LineIndex(view.string as NSString)
             view.textStorage?.delegate = self
             view.delegate = self
+            let center = NotificationCenter.default
+            center.addObserver(self, selector: #selector(historyDidChange(_:)),
+                               name: .NSUndoManagerDidUndoChange, object: nil)
+            center.addObserver(self, selector: #selector(historyDidChange(_:)),
+                               name: .NSUndoManagerDidRedoChange, object: nil)
         }
 
         func detach() {
             highlightTask?.cancel()
+            NotificationCenter.default.removeObserver(self, name: .NSUndoManagerDidUndoChange, object: nil)
+            NotificationCenter.default.removeObserver(self, name: .NSUndoManagerDidRedoChange, object: nil)
+            pendingHistoryEdit = false
+            (textView?.textLayoutManager?.textContentManager as? NSTextContentStorage)?.delegate = nil
             textView?.textStorage?.delegate = nil
             textView?.delegate = nil
             textView = nil
+        }
+
+        func textContentStorage(_ content: NSTextContentStorage, textParagraphWith range: NSRange) -> NSTextParagraph? {
+            guard range.length >= Self.longParagraphThreshold, let source = content.attributedString,
+                  (source.string as NSString).rangeOfCharacter(from: Self.hanCharacters, range: range).location != NSNotFound
+            else { return nil }
+
+            // An unusually long paragraph with alternating CJK and Latin
+            // characters can stall Core Text as it adjusts spacing between
+            // font runs. Use one font with both scripts for its layout only.
+            let firstFont = source.attribute(.font, at: range.location, effectiveRange: nil) as? NSFont
+            let bold = firstFont == .monospacedSystemFont(ofSize: currentFontSize, weight: .semibold)
+            guard let font = NSFont(name: bold ? "PingFangSC-Semibold" : "PingFangSC-Regular",
+                                    size: currentFontSize) else { return nil }
+            let paragraph = NSMutableAttributedString(attributedString: source.attributedSubstring(from: range))
+            paragraph.addAttribute(.font, value: font, range: NSRange(location: 0, length: range.length))
+            return NSTextParagraph(attributedString: paragraph)
         }
 
         func syncDocument() {
@@ -173,6 +204,9 @@ struct MarkdownEditorView: NSViewRepresentable {
             changeInLength delta: Int
         ) {
             guard editedMask.contains(.editedCharacters) else { return }
+            if let undo = textView?.undoManager, undo.isUndoing || undo.isRedoing {
+                pendingHistoryEdit = true
+            }
             lines.update(editedRange: editedRange, changeInLength: delta, in: textStorage.mutableString)
             // Invalidate immediately, including while the IME has marked text.
             highlightTask?.cancel()
@@ -253,10 +287,18 @@ struct MarkdownEditorView: NSViewRepresentable {
             }
 
             textView.needsLayout = true
-            textView.layoutSubtreeIfNeeded()
+        }
+
+        @objc private func historyDidChange(_ notification: Notification) {
+            guard pendingHistoryEdit, let textView, let undo = textView.undoManager,
+                  notification.object as? UndoManager === undo else { return }
+            // TextKit 2 changes the storage on undo without always sending
+            // NSText.didChangeNotification. Publish after the group completes.
+            textDidChange(notification)
         }
 
         func textDidChange(_ notification: Notification) {
+            pendingHistoryEdit = false
             guard let textView else { return }
 
             // During Chinese/Japanese/Korean input, the text view is still
@@ -317,10 +359,17 @@ struct MarkdownEditorView: NSViewRepresentable {
             guard let edit = dirtyRange else { return }
             let revision = parent.analysis.revision
             var priorityOffset = min(view.selectedRange().location, max(0, lines.length - 1))
-            if full, view.window != nil, !view.visibleRect.isEmpty,
-               let layout = view.layoutManager, let container = view.textContainer {
-                let visible = layout.glyphRange(forBoundingRectWithoutAdditionalLayout: view.visibleRect, in: container)
-                if visible.length > 0 { priorityOffset = layout.characterIndexForGlyph(at: visible.location) }
+            if full, view.window != nil, !view.visibleRect.isEmpty {
+                if let layout = view.textLayoutManager {
+                    if let start = layout.textViewportLayoutController.viewportRange?.location,
+                       let content = layout.textContentManager {
+                        let offset = content.offset(from: content.documentRange.location, to: start)
+                        if offset != NSNotFound { priorityOffset = offset }
+                    }
+                } else if let layout = view.layoutManager, let container = view.textContainer {
+                    let visible = layout.glyphRange(forBoundingRectWithoutAdditionalLayout: view.visibleRect, in: container)
+                    if visible.length > 0 { priorityOffset = layout.characterIndexForGlyph(at: visible.location) }
+                }
             }
             highlightTask = Task.detached(priority: .userInitiated) { [weak self, scanner] in
                 if !full { try? await Task.sleep(for: .milliseconds(60)) }
@@ -381,23 +430,38 @@ struct MarkdownEditorView: NSViewRepresentable {
         }
 
         private func currentSourceScrollPosition() -> SourceScrollPosition? {
-            guard let textView,
-                  let scrollView,
-                  let textContainer = textView.textContainer,
-                  let layoutManager = textView.layoutManager
-            else { return nil }
+            guard let textView, let scrollView, let source = textView.textStorage?.mutableString else { return nil }
 
-            let source = textView.string as NSString
-            guard source.length > 0 else {
-                return SourceScrollPosition(line: 1)
+            guard source.length > 0 else { return SourceScrollPosition(line: 1) }
+            let clipView = scrollView.contentView
+            let documentY = max(0, clipView.bounds.minY - textView.textContainerOrigin.y)
+            if let layout = textView.textLayoutManager, let content = layout.textContentManager {
+                let padding = layout.textContainer?.lineFragmentPadding ?? 0
+                let location = NSPoint(x: padding, y: documentY)
+                var fragment = layout.textLayoutFragment(for: location)
+                // Empty or indented paragraphs can miss the point horizontally.
+                // Reuse the laid-out fragments in the viewport in that case.
+                if fragment == nil, let viewport = layout.textViewportLayoutController.viewportRange {
+                    layout.enumerateTextLayoutFragments(from: viewport.location) { candidate in
+                        if candidate.rangeInElement.location.compare(viewport.endLocation) != .orderedAscending {
+                            return false
+                        }
+                        if candidate.state == .layoutAvailable, candidate.layoutFragmentFrame.maxY > documentY {
+                            fragment = candidate
+                            return false
+                        }
+                        return true
+                    }
+                }
+                guard let fragment else { return nil }
+                let offset = content.offset(from: content.documentRange.location, to: fragment.rangeInElement.location)
+                guard offset != NSNotFound else { return nil }
+                let frame = fragment.layoutFragmentFrame
+                let fraction = (documentY - frame.minY) / max(frame.height, 1)
+                return SourceScrollPosition(line: lines.line(atUTF16: offset), fraction: fraction)
             }
 
-            layoutManager.ensureLayout(for: textContainer)
-            let clipView = scrollView.contentView
-            let documentY = max(
-                0,
-                clipView.bounds.minY - textView.textContainerOrigin.y
-            )
+            guard let textContainer = textView.textContainer, let layoutManager = textView.layoutManager else { return nil }
             let glyphRange = layoutManager.glyphRange(
                 forBoundingRect: NSRect(
                     x: 0,
@@ -407,12 +471,9 @@ struct MarkdownEditorView: NSViewRepresentable {
                 ),
                 in: textContainer
             )
-            let glyphIndex = min(
-                max(glyphRange.location, 0),
-                layoutManager.numberOfGlyphs
-            )
+            guard glyphRange.length > 0 else { return nil }
             let characterIndex = min(
-                layoutManager.characterIndexForGlyph(at: glyphIndex),
+                layoutManager.characterIndexForGlyph(at: glyphRange.location),
                 source.length
             )
             let lineRange = source.lineRange(
@@ -445,8 +506,7 @@ struct MarkdownEditorView: NSViewRepresentable {
         }
 
         func scroll(toLine line: Int) {
-            guard let textView, line > 0 else { return }
-            let string = textView.string as NSString
+            guard let textView, line > 0, let string = textView.textStorage?.mutableString else { return }
             let currentLine = min(line, lines.lineCount)
             let safeIndex = lines.start(ofLine: currentLine)
             let lineRange = string.lineRange(for: NSRange(location: safeIndex, length: 0))
@@ -460,9 +520,7 @@ struct MarkdownEditorView: NSViewRepresentable {
         }
 
         func scroll(toSourcePosition position: SourceScrollPosition) {
-            guard let textView else { return }
-            let string = textView.string as NSString
-            guard string.length > 0 else { return }
+            guard let string = textView?.textStorage?.mutableString, string.length > 0 else { return }
 
             let currentLine = min(position.line, lines.lineCount)
             let safeIndex = lines.start(ofLine: currentLine)
@@ -486,18 +544,7 @@ struct MarkdownEditorView: NSViewRepresentable {
 
             // Match the preview's `scroll-margin-top`: place the source line
             // near the top of the editor instead of merely making it visible.
-            if let textContainer = textView.textContainer,
-               let layoutManager = textView.layoutManager,
-               let scrollView = textView.enclosingScrollView {
-                layoutManager.ensureLayout(for: textContainer)
-                let glyphRange = layoutManager.glyphRange(
-                    forCharacterRange: lineRange,
-                    actualCharacterRange: nil
-                )
-                let lineRect = layoutManager.boundingRect(
-                    forGlyphRange: glyphRange,
-                    in: textContainer
-                )
+            if let scrollView = textView.enclosingScrollView, let lineRect = lineRect(for: lineRange, in: textView) {
                 let documentLineY = lineRect.minY + textView.textContainerOrigin.y
                 let clipView = scrollView.contentView
                 let lineHeight = max(lineRect.height, 1)
@@ -554,6 +601,20 @@ struct MarkdownEditorView: NSViewRepresentable {
                 textView.showFindIndicator(for: lineRange)
                 updateCursor()
             }
+        }
+
+        private func lineRect(for range: NSRange, in view: NSTextView) -> NSRect? {
+            if let layout = view.textLayoutManager, let content = layout.textContentManager,
+               let start = content.location(content.documentRange.location, offsetBy: range.location) {
+                // Ask only for the destination paragraph. A request for the
+                // entire container lays out unrelated pages synchronously.
+                layout.ensureLayout(for: NSTextRange(location: start))
+                return layout.textLayoutFragment(for: start)?.layoutFragmentFrame
+            }
+            guard view.textLayoutManager == nil, let layout = view.layoutManager,
+                  let container = view.textContainer else { return nil }
+            let glyphs = layout.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+            return layout.boundingRect(forGlyphRange: glyphs, in: container)
         }
     }
 }
