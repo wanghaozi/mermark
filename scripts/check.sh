@@ -30,6 +30,14 @@ echo "Checking Markdown outline parser…"
   -o "${CHECK_BINARY}"
 "${CHECK_BINARY}"
 
+echo "Checking LineIndexCheck…"
+env SDKROOT="$SDK_PATH" CLANG_MODULE_CACHE_PATH="$MODULE_CACHE_DIR" \
+  swiftc -swift-version 6 -parse-as-library \
+  Sources/Mermark/Model/EditorModels.swift \
+  Sources/Mermark/Model/LineIndex.swift \
+  Tests/LineIndexCheck/main.swift -o "$PROJECT_DIR/.build/line-index-check"
+"$PROJECT_DIR/.build/line-index-check"
+
 echo "Checking window layout persistence…"
 /usr/bin/env \
   "SDKROOT=${SDK_PATH}" \

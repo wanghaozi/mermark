@@ -24,7 +24,6 @@ struct MarkdownEditorView: NSViewRepresentable {
 
         let initialEditorSize = NSSize(width: 640, height: 480)
         let textView = NSTextView(frame: NSRect(origin: .zero, size: initialEditorSize))
-        textView.delegate = context.coordinator
         textView.string = text
         textView.isRichText = false
         textView.importsGraphics = false
@@ -58,7 +57,7 @@ struct MarkdownEditorView: NSViewRepresentable {
         textView.layoutManager?.allowsNonContiguousLayout = true
 
         scrollView.documentView = textView
-        context.coordinator.textView = textView
+        context.coordinator.attach(textView)
         context.coordinator.currentFontSize = fontSize
         context.coordinator.lineWrappingEnabled = lineWrappingEnabled
         context.coordinator.configureLineWrapping(lineWrappingEnabled, in: scrollView)
@@ -70,6 +69,7 @@ struct MarkdownEditorView: NSViewRepresentable {
 
     static func dismantleNSView(_ scrollView: NSScrollView, coordinator: Coordinator) {
         coordinator.stopObservingScrollView()
+        coordinator.detach()
     }
 
     func updateNSView(_ scrollView: NSScrollView, context: Context) {
@@ -116,10 +116,11 @@ struct MarkdownEditorView: NSViewRepresentable {
     }
 
     @MainActor
-    final class Coordinator: NSObject, NSTextViewDelegate {
+    final class Coordinator: NSObject, NSTextViewDelegate, @preconcurrency NSTextStorageDelegate {
         var parent: MarkdownEditorView
         weak var textView: NSTextView?
         weak var scrollView: NSScrollView?
+        private var lines = LineIndex("")
         private var highlightWorkItem: DispatchWorkItem?
         private var scrollBoundsObserver: NSObjectProtocol?
         private var scrollReportScheduled = false
@@ -131,6 +132,32 @@ struct MarkdownEditorView: NSViewRepresentable {
 
         init(parent: MarkdownEditorView) {
             self.parent = parent
+        }
+
+        func attach(_ view: NSTextView) {
+            textView = view
+            lines = LineIndex(view.string as NSString)
+            view.textStorage?.delegate = self
+            view.delegate = self
+        }
+
+        func detach() {
+            highlightWorkItem?.cancel()
+            textView?.textStorage?.delegate = nil
+            textView?.delegate = nil
+            textView = nil
+        }
+
+        // Covers typing, undo, IME composition and programmatic replacements.
+        // Attribute-only edits from syntax highlighting must not reindex.
+        func textStorage(
+            _ textStorage: NSTextStorage,
+            didProcessEditing editedMask: NSTextStorageEditActions,
+            range editedRange: NSRange,
+            changeInLength delta: Int
+        ) {
+            guard editedMask.contains(.editedCharacters) else { return }
+            lines.update(editedRange: editedRange, changeInLength: delta, in: textStorage.mutableString)
         }
 
         func observeScrollView(_ scrollView: NSScrollView) {
@@ -288,11 +315,7 @@ struct MarkdownEditorView: NSViewRepresentable {
             let lineRange = source.lineRange(
                 for: NSRange(location: characterIndex, length: 0)
             )
-            let prefix = source.substring(to: lineRange.location)
-            let line = prefix.split(
-                separator: "\n",
-                omittingEmptySubsequences: false
-            ).count
+            let line = lines.line(atUTF16: lineRange.location)
             let lineGlyphRange = layoutManager.glyphRange(
                 forCharacterRange: lineRange,
                 actualCharacterRange: nil
@@ -313,29 +336,16 @@ struct MarkdownEditorView: NSViewRepresentable {
         }
 
         func updateCursor() {
-            guard let textView else { return }
-            let location = min(textView.selectedRange().location, (textView.string as NSString).length)
-            let prefix = (textView.string as NSString).substring(to: location)
-            let lines = prefix.split(separator: "\n", omittingEmptySubsequences: false)
-            parent.cursor = CursorPosition(
-                line: max(1, lines.count),
-                column: (lines.last?.count ?? 0) + 1
-            )
+            guard let textView, let text = textView.textStorage?.mutableString else { return }
+            let cursor = lines.position(atUTF16: textView.selectedRange().location, in: text)
+            if parent.cursor != cursor { parent.cursor = cursor }
         }
 
         func scroll(toLine line: Int) {
             guard let textView, line > 0 else { return }
             let string = textView.string as NSString
-            var currentLine = 1
-            var index = 0
-
-            while currentLine < line, index < string.length {
-                let range = string.lineRange(for: NSRange(location: index, length: 0))
-                index = NSMaxRange(range)
-                currentLine += 1
-            }
-
-            let safeIndex = min(index, string.length)
+            let currentLine = min(line, lines.lineCount)
+            let safeIndex = lines.start(ofLine: currentLine)
             let lineRange = string.lineRange(for: NSRange(location: safeIndex, length: 0))
             textView.setSelectedRange(NSRange(location: safeIndex, length: 0))
 
@@ -351,15 +361,8 @@ struct MarkdownEditorView: NSViewRepresentable {
             let string = textView.string as NSString
             guard string.length > 0 else { return }
 
-            var currentLine = 1
-            var index = 0
-            while currentLine < position.line, index < string.length {
-                let range = string.lineRange(for: NSRange(location: index, length: 0))
-                index = NSMaxRange(range)
-                currentLine += 1
-            }
-
-            let safeIndex = min(index, string.length)
+            let currentLine = min(position.line, lines.lineCount)
+            let safeIndex = lines.start(ofLine: currentLine)
             let lineRange = string.lineRange(for: NSRange(location: safeIndex, length: 0))
             scroll(
                 toSourcePosition: SourceScrollPosition(
