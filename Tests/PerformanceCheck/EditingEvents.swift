@@ -20,7 +20,7 @@ func editingEvents(_ fixture: Fixture, count: Int, warmups: Int) throws -> [Meas
         document: Binding(get: { model.document }, set: { model.document = $0 }),
         analysis: analysis,
         cursor: Binding(get: { model.cursor }, set: { model.cursor = $0 }),
-        scrollRequest: .constant(nil), sourceScrollRequest: .constant(nil),
+        scrollRequest: .constant(nil),
         fontSize: 22, lineWrappingEnabled: true, isScrollSyncEnabled: false
     )
     let coordinator = parent.makeCoordinator()

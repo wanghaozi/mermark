@@ -1,13 +1,23 @@
 import AppKit
 import SwiftUI
 
+/// Sends preview positions directly to the mounted AppKit editor.
+@MainActor
+final class EditorScrollController {
+    fileprivate weak var editor: MarkdownEditorView.Coordinator?
+
+    func scroll(to position: SourceScrollPosition) {
+        editor?.queueSourceScroll(to: position)
+    }
+}
+
 struct MarkdownEditorView: NSViewRepresentable {
     @Binding var document: MarkdownDocument
     @Environment(\.colorScheme) private var colorScheme
     let analysis: DocumentAnalysis
     @Binding var cursor: CursorPosition
     @Binding var scrollRequest: HeadingNavigationRequest?
-    @Binding var sourceScrollRequest: SourceScrollRequest?
+    var scrollController: EditorScrollController? = nil
     var fontSize: Double
     var lineWrappingEnabled: Bool
     var isScrollSyncEnabled: Bool
@@ -81,6 +91,9 @@ struct MarkdownEditorView: NSViewRepresentable {
     }
 
     func updateNSView(_ scrollView: NSScrollView, context: Context) {
+        if context.coordinator.parent.scrollController !== scrollController {
+            context.coordinator.connectScrollController(scrollController)
+        }
         context.coordinator.parent = self
         guard let textView = context.coordinator.textView else { return }
         context.coordinator.observeScrollView(scrollView)
@@ -108,12 +121,6 @@ struct MarkdownEditorView: NSViewRepresentable {
             context.coordinator.lastHandledRequestID = request.id
             context.coordinator.scroll(toLine: request.line)
         }
-
-        if let request = sourceScrollRequest,
-           request.id != context.coordinator.lastHandledSourceScrollRequestID {
-            context.coordinator.lastHandledSourceScrollRequestID = request.id
-            context.coordinator.scroll(toSourcePosition: request.position)
-        }
     }
 
     @MainActor
@@ -135,8 +142,10 @@ struct MarkdownEditorView: NSViewRepresentable {
         private var lastReportedScrollY: CGFloat?
         private var lastReportedSourcePosition: SourceScrollPosition?
         private var isApplyingSourceScroll = false
+        private var nextSourcePosition: SourceScrollPosition?
+        private var sourceScrollScheduled = false
+        private weak var scrollController: EditorScrollController?
         var lastHandledRequestID: UUID?
-        var lastHandledSourceScrollRequestID: UUID?
         var currentFontSize: Double = 13
         var colorScheme: ColorScheme?
         var lineWrappingEnabled = true
@@ -147,6 +156,7 @@ struct MarkdownEditorView: NSViewRepresentable {
 
         func attach(_ view: NSTextView) {
             textView = view
+            connectScrollController(parent.scrollController)
             displayedChangeID = parent.document.changeID
             parent.analysis.observe(text: parent.document.text, changeID: parent.document.changeID)
             lines = LineIndex(view.string as NSString)
@@ -161,6 +171,7 @@ struct MarkdownEditorView: NSViewRepresentable {
 
         func detach() {
             highlightTask?.cancel()
+            connectScrollController(nil)
             NotificationCenter.default.removeObserver(self, name: .NSUndoManagerDidUndoChange, object: nil)
             NotificationCenter.default.removeObserver(self, name: .NSUndoManagerDidRedoChange, object: nil)
             pendingHistoryEdit = false
@@ -168,6 +179,13 @@ struct MarkdownEditorView: NSViewRepresentable {
             textView?.textStorage?.delegate = nil
             textView?.delegate = nil
             textView = nil
+        }
+
+        func connectScrollController(_ controller: EditorScrollController?) {
+            if scrollController?.editor === self { scrollController?.editor = nil }
+            scrollController = controller
+            controller?.editor = self
+            nextSourcePosition = nil
         }
 
         func textContentStorage(_ content: NSTextContentStorage, textParagraphWith range: NSRange) -> NSTextParagraph? {
@@ -451,23 +469,21 @@ struct MarkdownEditorView: NSViewRepresentable {
             guard source.length > 0 else { return SourceScrollPosition(line: 1) }
             let clipView = scrollView.contentView
             let documentY = max(0, clipView.bounds.minY - textView.textContainerOrigin.y)
-            if let layout = textView.textLayoutManager, let content = layout.textContentManager {
-                let padding = layout.textContainer?.lineFragmentPadding ?? 0
-                let location = NSPoint(x: padding, y: documentY)
-                var fragment = layout.textLayoutFragment(for: location)
-                // Empty or indented paragraphs can miss the point horizontally.
-                // Reuse the laid-out fragments in the viewport in that case.
-                if fragment == nil, let viewport = layout.textViewportLayoutController.viewportRange {
-                    layout.enumerateTextLayoutFragments(from: viewport.location) { candidate in
-                        if candidate.rangeInElement.location.compare(viewport.endLocation) != .orderedAscending {
-                            return false
-                        }
-                        if candidate.state == .layoutAvailable, candidate.layoutFragmentFrame.maxY > documentY {
-                            fragment = candidate
-                            return false
-                        }
-                        return true
+            if let layout = textView.textLayoutManager {
+                guard let content = layout.textContentManager,
+                      let viewport = layout.textViewportLayoutController.viewportRange else { return nil }
+                // Use the fragments already laid out for this viewport.
+                // A point query can ask TextKit for layout during a scroll.
+                var fragment: NSTextLayoutFragment?
+                layout.enumerateTextLayoutFragments(from: viewport.location) { candidate in
+                    if candidate.rangeInElement.location.compare(viewport.endLocation) != .orderedAscending {
+                        return false
                     }
+                    if candidate.state == .layoutAvailable, candidate.layoutFragmentFrame.maxY > documentY {
+                        fragment = candidate
+                        return false
+                    }
+                    return true
                 }
                 guard let fragment else { return nil }
                 let offset = content.offset(from: content.documentRange.location, to: fragment.rangeInElement.location)
@@ -535,7 +551,22 @@ struct MarkdownEditorView: NSViewRepresentable {
             )
         }
 
-        func scroll(toSourcePosition position: SourceScrollPosition) {
+        fileprivate func queueSourceScroll(to position: SourceScrollPosition) {
+            guard parent.isScrollSyncEnabled, textView != nil else { return }
+            nextSourcePosition = position
+            guard !sourceScrollScheduled else { return }
+            sourceScrollScheduled = true
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.sourceScrollScheduled = false
+                let position = self.nextSourcePosition
+                self.nextSourcePosition = nil
+                guard self.parent.isScrollSyncEnabled, let position else { return }
+                self.scroll(toSourcePosition: position)
+            }
+        }
+
+        private func scroll(toSourcePosition position: SourceScrollPosition) {
             guard let string = textView?.textStorage?.mutableString, string.length > 0 else { return }
 
             let currentLine = min(position.line, lines.lineCount)
@@ -625,6 +656,9 @@ struct MarkdownEditorView: NSViewRepresentable {
         private func lineRect(for range: NSRange, in view: NSTextView) -> NSRect? {
             if let layout = view.textLayoutManager, let content = layout.textContentManager,
                let start = content.location(content.documentRange.location, offsetBy: range.location) {
+                if let fragment = layout.textLayoutFragment(for: start), fragment.state == .layoutAvailable {
+                    return fragment.layoutFragmentFrame
+                }
                 // Ask only for the destination paragraph. A request for the
                 // entire container lays out unrelated pages synchronously.
                 layout.ensureLayout(for: NSTextRange(location: start))

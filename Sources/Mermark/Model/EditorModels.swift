@@ -39,15 +39,6 @@ struct SourceScrollPosition: Equatable {
     }
 }
 
-struct SourceScrollRequest: Identifiable, Equatable {
-    let id = UUID()
-    let position: SourceScrollPosition
-
-    init(position: SourceScrollPosition) {
-        self.position = position
-    }
-}
-
 struct OutlineItem: Identifiable, Equatable {
     let id: String
     let level: Int

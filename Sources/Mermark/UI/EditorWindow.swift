@@ -11,7 +11,7 @@ struct EditorWindow: View {
     @StateObject private var analysis = DocumentAnalysis()
     @State private var cursor = CursorPosition()
     @State private var headingNavigationRequest: HeadingNavigationRequest?
-    @State private var editorScrollRequest: SourceScrollRequest?
+    @State private var editorScrollController = EditorScrollController()
     @State private var selectedHeadingID: String?
     @State private var hoveredHeadingID: String?
     @StateObject private var previewController = PreviewController()
@@ -154,7 +154,7 @@ struct EditorWindow: View {
                 analysis: analysis,
                 cursor: $cursor,
                 scrollRequest: $headingNavigationRequest,
-                sourceScrollRequest: $editorScrollRequest,
+                scrollController: editorScrollController,
                 fontSize: fontManager.editorFontSize,
                 lineWrappingEnabled: layoutStore.isLineWrappingEnabled,
                 isScrollSyncEnabled: layoutStore.viewMode == .split,
@@ -246,7 +246,7 @@ struct EditorWindow: View {
                 isScrollSyncEnabled: layoutStore.viewMode == .split,
                 onSourceScroll: { position in
                     guard layoutStore.viewMode == .split else { return }
-                    editorScrollRequest = SourceScrollRequest(position: position)
+                    editorScrollController.scroll(to: position)
                 }
             )
         }

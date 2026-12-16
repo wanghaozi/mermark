@@ -12,6 +12,7 @@ struct EditorLifecycleCheck {
         var document = MarkdownDocument(text: "原文")
         var cursor = CursorPosition()
         var visibleSource: SourceScrollPosition?
+        var passedPreviewTarget = false
     }
     @MainActor
     private final class TestWindow: NSWindow {
@@ -28,7 +29,7 @@ struct EditorLifecycleCheck {
             document: Binding(get: { model.document }, set: { model.document = $0 }),
             analysis: analysis,
             cursor: Binding(get: { model.cursor }, set: { model.cursor = $0 }),
-            scrollRequest: .constant(nil), sourceScrollRequest: .constant(nil),
+            scrollRequest: .constant(nil),
             fontSize: 13, lineWrappingEnabled: true, isScrollSyncEnabled: false
         )
         let editor = parent.makeCoordinator()
@@ -81,11 +82,12 @@ struct EditorLifecycleCheck {
         let original = leading + tail
         model.document = MarkdownDocument(text: original)
         let analysis = DocumentAnalysis()
+        let scrollController = EditorScrollController()
         let parent = MarkdownEditorView(
             document: Binding(get: { model.document }, set: { model.document = $0 }),
             analysis: analysis,
             cursor: Binding(get: { model.cursor }, set: { model.cursor = $0 }),
-            scrollRequest: .constant(nil), sourceScrollRequest: .constant(nil),
+            scrollRequest: .constant(nil), scrollController: scrollController,
             fontSize: 13, lineWrappingEnabled: true, isScrollSyncEnabled: true,
             onSourceScroll: { model.visibleSource = $0 }
         )
@@ -103,7 +105,7 @@ struct EditorLifecycleCheck {
         let target = NSRange(location: leading.utf16.count, length: 0)
         coordinator.scroll(toLine: 10_001)
         precondition(view.selectedRange() == target)
-        coordinator.scroll(toSourcePosition: SourceScrollPosition(line: 10_001, fraction: 0.5))
+        scrollController.scroll(to: SourceScrollPosition(line: 10_001, fraction: 0.5))
         precondition(!window.isVisible && view.textLayoutManager != nil, "navigation switched to TextKit 1")
 
         // Move the viewport independently after the programmatic jump settles.
@@ -118,6 +120,29 @@ struct EditorLifecycleCheck {
         try? await Task.sleep(for: .milliseconds(60))
         precondition(model.visibleSource?.line == 10_001)
         precondition(abs((model.visibleSource?.fraction ?? 0) - 0.5) < 0.1)
+
+        let nextTitle = SourceScrollPosition(line: 10_002, fraction: 0.5)
+        let nextOffset = target.location + "## 目标标题\r\n".utf16.count
+        let nextStart = content.location(content.documentRange.location, offsetBy: nextOffset)!
+        layout.ensureLayout(for: NSTextRange(location: nextStart))
+        let nextFrame = layout.textLayoutFragment(for: nextStart)!.layoutFragmentFrame
+        let expectedY = nextFrame.midY + view.textContainerOrigin.y - 24
+        let clipView = scroll.contentView
+        let observer = NotificationCenter.default.addObserver(
+            forName: NSView.boundsDidChangeNotification, object: clipView, queue: .main
+        ) { [weak clipView] _ in
+            MainActor.assumeIsolated {
+                if let clipView, clipView.bounds.minY > expectedY + nextFrame.height {
+                    model.passedPreviewTarget = true
+                }
+            }
+        }
+        scrollController.scroll(to: SourceScrollPosition(line: 10_010))
+        scrollController.scroll(to: nextTitle)
+        try? await Task.sleep(for: .milliseconds(45))
+        NotificationCenter.default.removeObserver(observer)
+        precondition(!model.passedPreviewTarget && abs(clipView.bounds.minY - expectedY) < 1,
+                     "Only the newest preview position should drive the editor")
 
         let insertion = "中文 🙂 e\u{301}\r\n新的一行\n"
         let edited = leading + insertion + tail
