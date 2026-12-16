@@ -1,5 +1,6 @@
 import AppKit
 import WebKit
+import PDFKit
 
 struct PreviewCheckFailure: LocalizedError {
     let message: String
@@ -10,12 +11,14 @@ struct PreviewCheckFailure: LocalizedError {
 final class PreviewPage: NSObject, WKScriptMessageHandler {
     private(set) var messages: [[String: Any]] = []
     private(set) var web: WKWebView!
+    var onMessage: (([String: Any]) -> Void)?
 
-    func load() async throws {
+    func load(resources: LocalResourceSchemeHandler? = nil) async throws {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
         if #available(macOS 14, *) { config.preferences.inactiveSchedulingPolicy = .none }
         config.userContentController.add(self, name: "mermark")
+        if let resources { config.setURLSchemeHandler(resources, forURLScheme: "mermark-resource") }
         web = WKWebView(frame: NSRect(x: 0, y: 0, width: 640, height: 480), configuration: config)
         let url = URL(fileURLWithPath: "Sources/Mermark/Resources/preview.html")
         web.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
@@ -38,7 +41,10 @@ final class PreviewPage: NSObject, WKScriptMessageHandler {
     }
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-        if let body = message.body as? [String: Any] { messages.append(body) }
+        if let body = message.body as? [String: Any] {
+            messages.append(body)
+            onMessage?(body)
+        }
     }
 
     func js(_ source: String, arguments: [String: Any] = [:]) async throws -> Any? {
@@ -71,6 +77,9 @@ struct PreviewCheck {
         do {
             try await testScrollSyncModes()
             try await testScrollAfterResize()
+            try await testLateRender()
+            try await testUndoBeforeDebounce()
+            try await testIncrementalBody()
             print("Preview checks passed.")
         } catch {
             FileHandle.standardError.write(Data("Preview check failed: \(error.localizedDescription)\n".utf8))
@@ -151,5 +160,153 @@ struct PreviewCheck {
             """)
         let error = (data as? NSNumber)?.doubleValue ?? .infinity
         try require(error < 2, "resized and loaded preview missed the same source block by \(error) px")
+    }
+
+    @MainActor static func testLateRender() async throws {
+        let page = PreviewPage()
+        defer { page.close() }
+        try await page.load()
+        try await page.render("# A")
+        _ = try await page.js("""
+            const original = mermaid.render;
+            mermaid.render = (id, source) => new Promise(resolve => {
+              window.releaseTestDiagram = () => {
+                mermaid.render = original;
+                resolve({ svg: '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"></svg>' });
+              };
+            });
+            mermarkRender({markdown: delayedSource, revision: 2, baseDirectory: ''});
+            for (let i = 0; i < 60 && !window.releaseTestDiagram; i++) {
+              await new Promise(resolve => setTimeout(resolve, 10));
+            }
+            if (!window.releaseTestDiagram) throw new Error('Expected a delayed diagram');
+            mermarkRender({markdown: '# A', revision: 3, baseDirectory: ''});
+            window.releaseTestDiagram();
+            """, arguments: ["delayedSource": "# Delayed B\n\n```Mermaid\ngraph LR\nA-->B\n```"])
+        try await Task.sleep(for: .milliseconds(300))
+        let text = try await page.js("return document.querySelector('#markdown-body h1')?.textContent") as? String
+        try require(text?.contains("A") == true && text?.contains("Delayed") == false, "a delayed render overwrote the latest revision")
+        try require(page.messages.contains(where: {
+            $0["action"] as? String == "previewRendered" && ($0["revision"] as? NSNumber)?.intValue == 3
+        }), "the latest revision did not acknowledge completion")
+    }
+
+    @MainActor static func testUndoBeforeDebounce() async throws {
+        let page = PreviewPage()
+        defer { page.close() }
+        try await page.load()
+        let queue = PreviewRenderQueue(delay: { .milliseconds(150) })
+        var submissions: [String] = []
+        page.onMessage = { body in
+            guard let action = body["action"] as? String,
+                  ["previewRendered", "previewError"].contains(action),
+                  let revision = body["revision"] as? Int,
+                  let pageID = body["pageID"] as? String else { return }
+            queue.receive(.init(revision: revision, pageID: pageID), error: body["message"] as? String)
+        }
+        queue.onExpect = { [weak page] ticket in
+            page?.web.evaluateJavaScript("mermarkExpectRevision(\(ticket.revision), '\(ticket.pageID)')")
+        }
+        queue.onSubmit = { [weak page] request, ticket in
+            submissions.append(request.markdown)
+            Task {
+                do {
+                    _ = try await page?.js("window.mermarkRender({ markdown, revision, pageID })",
+                        arguments: ["markdown": request.markdown, "revision": ticket.revision, "pageID": ticket.pageID])
+                } catch {
+                    queue.receive(ticket, error: error.localizedDescription)
+                }
+            }
+        }
+        queue.update(markdown: "", baseDirectory: nil, changeID: UUID())
+        queue.pageDidBecomeReady()
+        let emptyInitial = try await queue.prepareForExport()
+        try require(emptyInitial.revision == 1, "loading an empty placeholder should be safe")
+        queue.update(markdown: "# A", baseDirectory: nil, changeID: UUID())
+        let firstA = try await queue.prepareForExport()
+        queue.update(markdown: "# B", baseDirectory: nil, changeID: UUID())
+        queue.update(markdown: "# A", baseDirectory: nil, changeID: UUID())
+        queue.receive(firstA, error: "stale error")
+        try await page.waitFor("undo revision after debounce") { queue.completed?.revision == 4 }
+        try require(!submissions.contains("# B"), "undo before debounce still submitted the stale version")
+        queue.update(markdown: "", baseDirectory: nil, changeID: UUID())
+        let clear = try await queue.prepareForExport()
+        let hidden = try await page.js("return document.querySelector('#markdown-body').hidden") as? Bool
+        try require(clear.revision == 5 && hidden == true, "a real clear should display the empty state")
+
+        queue.update(markdown: "# Intermediate", baseDirectory: nil, changeID: UUID())
+        queue.update(markdown: "# Final export", baseDirectory: nil, changeID: UUID())
+        let target = try await queue.prepareForExport()
+        let html = try await page.js("return mermarkIsRenderedRevision(revision, pageID) && mermarkExportHTML()",
+            arguments: ["revision": target.revision, "pageID": target.pageID]) as? String
+        let pdf = try await page.web.pdf(configuration: WKPDFConfiguration())
+        try require(target.revision == 7 && html?.contains("Final export") == true, "immediate export captured stale HTML")
+        let pdfText = PDFDocument(data: pdf)?.string ?? ""
+        try require(pdfText.contains("Final export") && !pdfText.contains("Intermediate")
+            && !submissions.contains("# Intermediate"), "immediate PDF export did not use the final revision")
+
+        var previousPageTicket: PreviewRenderQueue.Ticket?
+        let reload = PreviewRenderQueue(delay: { .zero })
+        reload.onSubmit = { _, ticket in previousPageTicket = ticket }
+        reload.update(markdown: "# Reload", baseDirectory: nil, changeID: UUID())
+        reload.pageDidBecomeReady()
+        let obsolete = previousPageTicket!
+        reload.pageDidStart()
+        reload.pageDidBecomeReady()
+        reload.receive(obsolete, error: "obsolete")
+        try require(reload.completed == nil, "old page acknowledged a new page")
+        let current = previousPageTicket!
+        try require(obsolete.pageID != current.pageID, "page identity did not change")
+        reload.receive(current)
+        let afterReload = try await reload.prepareForExport()
+        try require(afterReload == current, "new page did not acknowledge its render")
+    }
+
+    @MainActor static func testIncrementalBody() async throws {
+        let page = PreviewPage()
+        let fresh = PreviewPage()
+        defer { page.close(); fresh.close() }
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let svg = ##"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="15"><rect width="20" height="15" fill="#008080"/></svg>"##
+        try Data(svg.utf8).write(to: directory.appendingPathComponent("local.svg"))
+        let resources = LocalResourceSchemeHandler()
+        resources.baseDirectory = directory
+        try await page.load(resources: resources)
+        try await fresh.load()
+        let prefix = "## Preview Runtime Error\n\n![Local](local.svg)\n\n- List item\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\n"
+        try await page.render(prefix + "Original paragraph")
+        _ = try await page.js("""
+            window.originalHeading = document.querySelector('#preview-runtime-error');
+            window.originalImage = document.querySelector('#markdown-body img');
+            originalImage.loading = 'eager';
+            return await originalImage.decode();
+            """)
+        let latest = prefix + "Updated paragraph"
+        try await page.render(latest, revision: 2)
+        let reused = try await page.js("""
+            return document.querySelector('#preview-runtime-error') === originalHeading
+              && document.querySelector('#markdown-body img') === originalImage
+              && originalImage.naturalWidth === 20
+              && originalHeading.querySelector('a.anchor').getAttribute('href') === '#preview-runtime-error';
+            """) as? Bool
+        try require(reused == true, "an unchanged heading or relative image was rebuilt")
+        let editedWithReferences = latest + "\n\nSee [reference][link].\n\n[link]: #preview-runtime-error"
+            + "\n\nA footnote[^note].\n\n[^note]: Note text."
+        try await page.render(editedWithReferences, revision: 3)
+        try await fresh.render(editedWithReferences)
+        let incremental = try await page.js("return document.querySelector('#markdown-body').innerHTML") as? String
+        let full = try await fresh.js("return document.querySelector('#markdown-body').innerHTML") as? String
+        try require(incremental == full, "reused preview differs from a fresh full render with references and footnotes")
+        _ = try await page.js("""
+            mermarkShowFind();
+            const input = document.getElementById('find-input');
+            input.value = 'Updated paragraph';
+            input.dispatchEvent(new Event('input'));
+            """)
+        try await Task.sleep(for: .milliseconds(250))
+        let matched = try await page.js("return !!document.querySelector('#markdown-body mark.mermark-find-match')") as? Bool
+        try require(matched == true, "find missed changed preview text")
     }
 }

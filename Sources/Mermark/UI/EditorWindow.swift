@@ -239,7 +239,7 @@ struct EditorWindow: View {
         VStack(spacing: 0) {
             paneHeader("PREVIEW", trailing: "GFM + Mermaid")
             PreviewWebView(
-                markdown: $document.text,
+                document: document,
                 baseDirectory: baseDirectory,
                 fontSize: fontManager.editorFontSize,
                 controller: previewController,
@@ -249,11 +249,6 @@ struct EditorWindow: View {
                     editorScrollRequest = SourceScrollRequest(position: position)
                 }
             )
-            // FileDocument is created with an empty placeholder before the
-            // file bytes arrive. Recreate the web view exactly once when that
-            // placeholder becomes real content so its initial coordinator is
-            // seeded from the loaded document.
-            .id(document.text.isEmpty)
         }
     }
 

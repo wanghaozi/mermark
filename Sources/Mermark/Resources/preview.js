@@ -17,10 +17,13 @@
   let diagramSequence = 0;
   let activeDiagramControllers = [];
   let activeDiagramDialog = null;
-  let queuedRender = null;
-  let activeRenderSignature = '';
-  let completedRenderSignature = '';
-  let renderDrainPromise = null;
+  let bodyBlocks = null;
+  let runtimeErrorBox = null;
+  let currentPageID = null;
+  let latestRevision = 0;
+  let activeRender = null;
+  let completedPayload = null;
+  let diagramWork = Promise.resolve();
   let findCaseSensitive = false;
   let findRegexEnabled = false;
   let findMatches = [];
@@ -150,7 +153,7 @@
     const fraction = sourceOffset - lineOffset;
     if (lastReportedPosition?.line === line && Math.abs(lastReportedPosition.fraction - fraction) < 0.005) return;
     lastReportedPosition = { line, fraction };
-    post('previewScrolled', lastReportedPosition);
+    post('previewScrolled', { ...lastReportedPosition, revision: currentPayload.revision, pageID: currentPageID });
   }
 
   function scheduleSourceScrollFrame() {
@@ -457,7 +460,7 @@
   window.mermarkFindNext = () => stepFind(1);
   window.mermarkFindPrevious = () => stepFind(-1);
 
-  function createSlugger() {
+  function createSlugger(environment) {
     const occurrences = new Map();
     return text => {
       const base = String(text)
@@ -467,6 +470,7 @@
         .replaceAll(' ', '-');
       const count = occurrences.get(base) || 0;
       occurrences.set(base, count + 1);
+      if (count) environment.duplicateHeading = true;
       return count === 0 ? base : `${base}-${count}`;
     };
   }
@@ -498,7 +502,6 @@
   }
 
   function buildMarkdownRenderer() {
-    const slug = createSlugger();
     const md = window.markdownit({
       html: false,
       breaks: false,
@@ -551,6 +554,7 @@
     md.renderer.rules.heading_open = (tokens, index, options, env, self) => {
       const inline = tokens[index + 1];
       const title = inline?.content || '';
+      const slug = env.mermarkSlug ||= createSlugger(env);
       const id = slug(title) || `section-${index}`;
       tokens[index].attrSet('id', id);
       const sourceLine = Number.isInteger(tokens[index].map?.[0])
@@ -566,6 +570,7 @@
   function sanitizeHTML(html) {
     return DOMPurify.sanitize(html, {
       USE_PROFILES: { html: true },
+      RETURN_DOM_FRAGMENT: true,
       ADD_TAGS: ['input'],
       ADD_ATTR: [
         'checked',
@@ -585,8 +590,8 @@
     return /^(?:[a-z][a-z0-9+.-]*:|\/\/|#)/i.test(value);
   }
 
-  function rewriteRelativeResources() {
-    article.querySelectorAll('img[src]').forEach(image => {
+  function rewriteRelativeResources(root) {
+    root.querySelectorAll('img[src]').forEach(image => {
       const original = image.getAttribute('src') || '';
       if (!original || isExternal(original) || original.startsWith('/')) return;
       const [path, fragment = ''] = original.split('#', 2);
@@ -964,7 +969,7 @@
     return { card, stage, openButton, copySVGButton, saveSVGButton };
   }
 
-  async function renderMermaidBlocks() {
+  async function renderMermaidBlocks(job) {
     if (!window.mermaid) {
       throw new Error('Mermaid runtime failed to load');
     }
@@ -978,18 +983,14 @@
       sequence: { useMaxWidth: true }
     });
 
-    const blocks = [...article.querySelectorAll('pre > code.language-mermaid, pre > code.lang-mermaid')];
-    const mermaidSources = [...article.querySelectorAll('pre > code')]
-      .filter(code => /(?:^|\s)(?:language-|lang-)?mermaid(?:\s|$)/i.test(code.className));
-    if (blocks.length === 0 && mermaidSources.length > 0) {
-      blocks.push(...mermaidSources);
-    }
+    const blocks = [...article.querySelectorAll(diagramSelector)];
     if (blocks.length === 0 && /```\s*mermaid\b/i.test(currentPayload.markdown)) {
       const codeNodes = [...article.querySelectorAll('code')];
       const classes = codeNodes.map(code => code.className || '(no class)').join(', ');
       throw new Error(`Mermaid block detection failed: ${codeNodes.length} code nodes; ${classes}`);
     }
     for (const [index, code] of blocks.entries()) {
+      if (!isCurrent(job)) return;
       const source = code.textContent || '';
       const { card, stage, openButton, copySVGButton, saveSVGButton } = makeDiagramCard(source, index);
       const sourceContainer = code.parentElement;
@@ -1004,6 +1005,7 @@
       try {
         const id = `mermark-diagram-${Date.now()}-${diagramSequence++}`;
         const rendered = await mermaid.render(id, source);
+        if (!isCurrent(job)) return;
         stage.innerHTML = DOMPurify.sanitize(rendered.svg, {
           USE_PROFILES: { svg: true, svgFilters: true },
           ADD_TAGS: ['foreignObject']
@@ -1025,6 +1027,7 @@
         }));
         rendered.bindFunctions?.(stage);
       } catch (error) {
+        if (!isCurrent(job)) return;
         stage.removeAttribute('role');
         const errorBox = document.createElement('div');
         errorBox.className = 'diagram-error';
@@ -1037,86 +1040,163 @@
     }
   }
 
-  async function render(payload) {
+  function reconcileBody(fragment, canReuse) {
+    if (!canReuse) {
+      article.replaceChildren(fragment);
+      bodyBlocks = null;
+      return;
+    }
+
+    const next = [...fragment.childNodes].map(node => ({
+      node,
+      signature: node.nodeType === Node.ELEMENT_NODE ? node.outerHTML : node.nodeValue
+    }));
+    if (!bodyBlocks) {
+      article.replaceChildren(fragment);
+    } else {
+      // Compare the sanitized top-level blocks. Their signatures include all
+      // generated source ranges, so moved lines can never keep a stale map.
+      let start = 0;
+      while (start < Math.min(bodyBlocks.length, next.length)
+          && bodyBlocks[start].signature === next[start].signature) {
+        next[start] = bodyBlocks[start];
+        start++;
+      }
+
+      let oldEnd = bodyBlocks.length;
+      let newEnd = next.length;
+      while (oldEnd > start && newEnd > start
+          && bodyBlocks[oldEnd - 1].signature === next[newEnd - 1].signature) {
+        next[--newEnd] = bodyBlocks[--oldEnd];
+      }
+
+      const anchor = bodyBlocks[oldEnd]?.node || null;
+      let cursor = bodyBlocks[start]?.node || anchor;
+      for (let index = start; index < newEnd; index++) {
+        const prior = index < oldEnd ? bodyBlocks[index] : null;
+        if (prior && prior.signature === next[index].signature) {
+          next[index] = prior;
+        } else {
+          article.insertBefore(next[index].node, cursor);
+          prior?.node.remove();
+        }
+        cursor = prior ? bodyBlocks[index + 1]?.node || anchor : anchor;
+      }
+      for (let index = newEnd; index < oldEnd; index++) bodyBlocks[index].node.remove();
+    }
+    bodyBlocks = next;
+  }
+
+  const markdownRenderer = buildMarkdownRenderer();
+  const diagramSelector = 'pre > code:is([class~="language-mermaid" i], [class~="lang-mermaid" i], [class~="mermaid" i])';
+
+  function renderBody(job) {
+    const directoryChanged = currentPayload.baseDirectory !== job.baseDirectory;
     disposeDiagramInteractions();
     clearFindHighlights();
-    currentPayload = {
-      markdown: String(payload?.markdown || ''),
-      baseDirectory: String(payload?.baseDirectory || '')
-    };
-    const source = currentPayload.markdown;
+    runtimeErrorBox?.remove();
+    runtimeErrorBox = null;
+    currentPayload = job;
     invalidateSourceGeometry();
+    const source = job.markdown;
 
     if (!source.trim()) {
       article.replaceChildren();
+      bodyBlocks = null;
       article.hidden = true;
       emptyState.hidden = false;
       refreshFind();
-      return;
+      return false;
     }
 
     article.hidden = false;
     emptyState.hidden = true;
-
-    const renderer = buildMarkdownRenderer();
-    const unsafeHTML = renderer.render(source);
-    article.innerHTML = sanitizeHTML(unsafeHTML);
-    rewriteRelativeResources();
-    await new Promise(resolve => requestAnimationFrame(resolve));
-    await renderMermaidBlocks();
-    invalidateSourceGeometry();
+    // Parse the full document first. Reference resolution and headings must
+    // see the surrounding text even when the resulting DOM block is reused.
+    const environment = {};
+    const html = markdownRenderer.render(source, environment);
+    const fragment = sanitizeHTML(html);
+    rewriteRelativeResources(fragment);
+    const hasDiagrams = Boolean(fragment.querySelector(diagramSelector));
+    const canReuse = !hasDiagrams && !environment.references && !environment.footnotes && !environment.duplicateHeading;
+    if (directoryChanged) bodyBlocks = null;
+    reconcileBody(fragment, canReuse);
     addCodeCopyButtons();
     if (!findBar.hidden && findInput.value) refreshFind();
+    return hasDiagrams;
   }
 
-  function normalizedPayload(payload) {
-    return {
-      markdown: String(payload?.markdown || ''),
-      baseDirectory: String(payload?.baseDirectory || '')
+  function expectRevision(revision, pageID = '') {
+    if (currentPageID === null) currentPageID = pageID;
+    if (pageID !== currentPageID || !Number.isSafeInteger(revision) || revision < latestRevision) return false;
+    latestRevision = revision;
+    return true;
+  }
+
+  function isCurrent(job) {
+    return activeRender === job && job.revision === latestRevision && job.pageID === currentPageID;
+  }
+
+  function renderCompleted(job) {
+    if (!isCurrent(job)) return;
+    completedPayload = job;
+    post('previewRendered', { revision: job.revision, pageID: job.pageID });
+  }
+
+  function requestRender(payload, force = false) {
+    const job = {
+      markdown: String(payload?.markdown ?? ''),
+      baseDirectory: String(payload?.baseDirectory ?? ''),
+      revision: Number(payload?.revision),
+      pageID: String(payload?.pageID ?? '')
     };
-  }
-
-  function requestRender(payload) {
-    const nextPayload = normalizedPayload(payload);
-    const signature = JSON.stringify(nextPayload);
-    if (signature === activeRenderSignature
-        || signature === completedRenderSignature
-        || signature === queuedRender?.signature) {
+    if (!expectRevision(job.revision, job.pageID)) return;
+    if (!force && activeRender?.revision === job.revision) return;
+    activeRender = job;
+    if (!force && completedPayload?.markdown === job.markdown && completedPayload.baseDirectory === job.baseDirectory) {
+      renderCompleted(job);
       return;
     }
 
-    queuedRender = { payload: nextPayload, signature };
-    if (renderDrainPromise) return;
-
-    renderDrainPromise = (async () => {
-      while (queuedRender) {
-        const job = queuedRender;
-        queuedRender = null;
-        activeRenderSignature = job.signature;
-        try {
-          await render(job.payload);
-          completedRenderSignature = job.signature;
-        } catch (error) {
-          showPreviewError(error);
-        } finally {
-          post('previewRendered', { markdownLength: job.payload.markdown.length });
-          activeRenderSignature = '';
-        }
+    completedPayload = null;
+    try {
+      const hasDiagrams = renderBody(job);
+      if (!hasDiagrams) {
+        renderCompleted(job);
+        return;
       }
-    })().finally(() => {
-      renderDrainPromise = null;
-    });
+
+      // Mermaid's renderer is shared. Serialize diagram work while allowing
+      // the latest HTML to replace the visible body immediately.
+      diagramWork = diagramWork.then(async () => {
+        if (!isCurrent(job)) return;
+        try {
+          await renderMermaidBlocks(job);
+          invalidateSourceGeometry();
+          if (isCurrent(job) && !findBar.hidden && findInput.value) refreshFind();
+          renderCompleted(job);
+        } catch (error) {
+          if (isCurrent(job)) showPreviewError(error, job);
+        }
+      });
+    } catch (error) {
+      showPreviewError(error, job);
+    }
   }
 
-  function showPreviewError(error) {
-    const existing = document.getElementById('preview-runtime-error');
-    const errorBox = existing || document.createElement('div');
-    errorBox.id = 'preview-runtime-error';
+  function isRenderedRevision(revision, pageID) {
+    return completedPayload?.revision === revision && latestRevision === revision && currentPageID === pageID;
+  }
+
+  function showPreviewError(error, job) {
+    const errorBox = runtimeErrorBox ??= document.createElement('div');
     errorBox.className = 'diagram-error preview-runtime-error';
     errorBox.textContent = `预览渲染失败：${normalizeMermaidError(error)}`;
     article.hidden = false;
+    emptyState.hidden = true;
     article.prepend(errorBox);
-    post('previewError', { message: normalizeMermaidError(error) });
+    invalidateSourceGeometry();
+    post('previewError', { revision: job.revision, pageID: job.pageID, message: normalizeMermaidError(error) });
   }
 
   article.addEventListener('click', event => {
@@ -1136,9 +1216,9 @@
     post('openLink', { href });
   });
 
-  window.mermarkRender = payload => {
-    requestRender(payload);
-  };
+  window.mermarkRender = requestRender;
+  window.mermarkExpectRevision = expectRevision;
+  window.mermarkIsRenderedRevision = isRenderedRevision;
 
   window.mermarkScrollToHeading = request => {
     const line = Number(request?.line);
@@ -1218,8 +1298,11 @@
   };
 
   media.addEventListener('change', () => {
-    completedRenderSignature = '';
-    requestRender(currentPayload);
+    if (article.querySelector('.diagram-stage') || article.querySelector(diagramSelector)) {
+      requestRender(currentPayload, true);
+    } else {
+      invalidateSourceGeometry();
+    }
   });
   post('previewReady');
 })();

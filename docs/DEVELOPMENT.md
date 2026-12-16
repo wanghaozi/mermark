@@ -78,6 +78,12 @@ JavaScript 发往 Swift 的主要 action：
 
 增加 action 时，需要同时更新 `preview.js` 和 `PreviewWebView.Coordinator`，并验证消息体经过类型检查。
 
+分栏模式通过 `mermarkSetScrollSync(enabled)` 开关网页端滚动同步。源码行和页面坐标的索引在正文、图片、图表、字体或窗口尺寸变化时失效。滚动时合并同一帧的更新，并通过 `previewScrolled` 回传行号、行内比例、修订号和页面标识。由编辑器发起的定位不回传。
+
+`PreviewRenderQueue` 为每次文稿变更分配递增修订号。原生端先通知 `mermarkExpectRevision(revision, pageID)`，再在防抖结束时调用 `mermarkRender({markdown, baseDirectory, revision, pageID})`。页面通过 `previewRendered` 或 `previewError` 回传相同的修订号和页面标识。页面重新加载会分配新的标识。HTML 和 PDF 导出会提交待处理的最新修订，并等待对应回执。
+
+Markdown 仍按全文解析和清洗。普通文稿比较清洗后的顶层块，复用源码范围及内容都一致的节点。表格和列表作为完整的顶层块比较。带图表、脚注、引用定义或重复标题的文稿重新应用完整的清洗结果。
+
 ## 修改渲染依赖
 
 第三方运行时位于 `Sources/Mermark/Resources/vendor/`。升级时应：

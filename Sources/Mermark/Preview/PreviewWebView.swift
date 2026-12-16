@@ -4,7 +4,7 @@ import WebKit
 import UniformTypeIdentifiers
 
 struct PreviewWebView: NSViewRepresentable {
-    @Binding var markdown: String
+    let document: MarkdownDocument
     let baseDirectory: URL?
     let fontSize: Double
     let controller: PreviewController
@@ -27,15 +27,11 @@ struct PreviewWebView: NSViewRepresentable {
         webView.navigationDelegate = context.coordinator
         webView.setValue(false, forKey: "drawsBackground")
         context.coordinator.webView = webView
-        // FileDocument can finish loading before SwiftUI delivers the first
-        // updateNSView call. Seed the coordinator here so the page-ready
-        // callback always has the actual document instead of an empty string.
-        context.coordinator.updatePending(markdown: markdown, baseDirectory: baseDirectory)
-        context.coordinator.markdownProvider = { markdown }
+        context.coordinator.requestPreview(document, baseDirectory: baseDirectory)
         context.coordinator.pendingFontSize = fontSize
         context.coordinator.setScrollSyncEnabled(isScrollSyncEnabled)
         context.coordinator.onSourceScroll = onSourceScroll
-        controller.attach(webView)
+        controller.attach(webView, renderQueue: context.coordinator.renderQueue)
 
         guard let url = AppResources.url(
             forResource: "preview",
@@ -51,23 +47,15 @@ struct PreviewWebView: NSViewRepresentable {
     }
 
     func updateNSView(_ webView: WKWebView, context: Context) {
-        let markdownChanged = context.coordinator.updatePending(
-            markdown: markdown,
-            baseDirectory: baseDirectory
-        )
+        context.coordinator.requestPreview(document, baseDirectory: baseDirectory)
 
         let fontSizeChanged = abs(context.coordinator.pendingFontSize - fontSize) > 0.01
         if fontSizeChanged {
             context.coordinator.pendingFontSize = fontSize
         }
 
-        context.coordinator.markdownProvider = { markdown }
         context.coordinator.setScrollSyncEnabled(isScrollSyncEnabled)
         context.coordinator.onSourceScroll = onSourceScroll
-
-        if markdownChanged {
-            context.coordinator.scheduleRender()
-        }
 
         if fontSizeChanged {
             context.coordinator.applyFontSize(fontSize)
@@ -75,7 +63,8 @@ struct PreviewWebView: NSViewRepresentable {
     }
 
     static func dismantleNSView(_ webView: WKWebView, coordinator: Coordinator) {
-        coordinator.renderWorkItem?.cancel()
+        coordinator.renderQueue.pageDidStart()
+        coordinator.renderQueue.pageDidFail("预览窗口已关闭。")
         coordinator.controller.detach(webView)
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "mermark")
         webView.navigationDelegate = nil
@@ -86,78 +75,84 @@ struct PreviewWebView: NSViewRepresentable {
         weak var webView: WKWebView?
         let controller: PreviewController
         let resourceHandler = LocalResourceSchemeHandler()
-        var pendingMarkdown = ""
+        let renderQueue = PreviewRenderQueue()
         var pendingBaseDirectory: URL?
         var pendingFontSize: Double = 13
-        var markdownProvider: (() -> String)?
-        var isReady = false
-        var renderWorkItem: DispatchWorkItem?
-        var readinessRetryCount = 0
-        var scheduledPayload: (markdown: String, basePath: String)?
-        var submittedPayload: (markdown: String, basePath: String)?
-        var hasSeenNonEmptyMarkdown = false
-        var hasCompletedInitialNonEmptyRender = false
+        private var currentNavigation: WKNavigation?
+        private var isReady: Bool { renderQueue.isReady }
         private(set) var isScrollSyncEnabled = false
         private var appliedScrollSync: Bool?
         var onSourceScroll: ((SourceScrollPosition) -> Void)?
 
         init(controller: PreviewController) {
             self.controller = controller
+            super.init()
+            configureRenderQueue()
         }
 
-        @discardableResult
-        func updatePending(markdown: String, baseDirectory: URL?) -> Bool {
-            // SwiftUI's FileDocument bridge can briefly publish an empty value
-            // after the real file contents. Do not let that transient value
-            // erase a non-empty preview that is still rendering. Once the web
-            // page confirms its first render, a real user-initiated clear is
-            // accepted normally.
-            if markdown.isEmpty,
-               hasSeenNonEmptyMarkdown,
-               !hasCompletedInitialNonEmptyRender {
-                return false
-            }
-
-            if !markdown.isEmpty {
-                hasSeenNonEmptyMarkdown = true
-            }
-            pendingMarkdown = markdown
+        func requestPreview(_ document: MarkdownDocument, baseDirectory: URL?) {
             pendingBaseDirectory = baseDirectory
-            resourceHandler.baseDirectory = baseDirectory
-            return true
+            renderQueue.update(markdown: document.text, baseDirectory: baseDirectory, changeID: document.changeID)
+        }
+
+        private func configureRenderQueue() {
+            renderQueue.onExpect = { [weak self] ticket in
+                self?.webView?.evaluateJavaScript("window.mermarkExpectRevision(\(ticket.revision), '\(ticket.pageID)')")
+            }
+            renderQueue.onSubmit = { [weak self] request, ticket in
+                guard let self, let webView else { return }
+                // Let WebKit bridge structured arguments. Swift never builds
+                // a JSON-encoded JavaScript program from the document text.
+                Task { @MainActor [weak self, weak webView] in
+                    guard let self, let webView, renderQueue.isLatest(ticket) else { return }
+                    resourceHandler.baseDirectory = request.baseDirectory
+                    do {
+                        _ = try await webView.callAsyncJavaScript(
+                            "window.mermarkRender({markdown, baseDirectory, revision, pageID})",
+                            arguments: [
+                                "markdown": request.markdown,
+                                "baseDirectory": request.baseDirectory?.path ?? "",
+                                "revision": ticket.revision,
+                                "pageID": ticket.pageID
+                            ],
+                            in: nil,
+                            contentWorld: .page
+                        )
+                    } catch {
+                        renderQueue.receive(ticket, error: error.localizedDescription)
+                        NSLog("Mermark preview submission failed: %@", error.localizedDescription)
+                    }
+                }
+            }
+        }
+
+        func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+            currentNavigation = navigation
+            renderQueue.pageDidStart()
+            appliedScrollSync = nil
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-            // preview.js also sends a previewReady handshake. The probe keeps
-            // the initial render reliable if WebKit delivers didFinish before
-            // the script message or if the message is delayed under load.
-            confirmJavaScriptReadiness()
+            guard navigation === currentNavigation else { return }
+            renderQueue.pageDidBecomeReady()
+            applyScrollSync()
+            applyFontSize(pendingFontSize)
         }
 
-        private func confirmJavaScriptReadiness() {
-            guard let webView else { return }
-            webView.evaluateJavaScript("typeof window.mermarkRender === 'function'") { [weak self] result, error in
-                guard let self else { return }
-                if error == nil, (result as? Bool) == true {
-                    self.readinessRetryCount = 0
-                    self.isReady = true
-                    self.applyScrollSync()
-                    self.applyFontSize(self.pendingFontSize)
-                    self.scheduleRender(immediate: true)
-                    return
-                }
+        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+            guard navigation === currentNavigation else { return }
+            renderQueue.pageDidFail(error.localizedDescription)
+        }
 
-                guard self.readinessRetryCount < 8 else {
-                    if let error {
-                        NSLog("Mermark preview readiness failed: %@", error.localizedDescription)
-                    }
-                    return
-                }
-                self.readinessRetryCount += 1
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
-                    self?.confirmJavaScriptReadiness()
-                }
-            }
+        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+            guard navigation === currentNavigation else { return }
+            renderQueue.pageDidFail(error.localizedDescription)
+        }
+
+        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+            currentNavigation = nil
+            renderQueue.pageDidStart()
+            webView.reload()
         }
 
         func setScrollSyncEnabled(_ enabled: Bool) {
@@ -180,59 +175,6 @@ struct PreviewWebView: NSViewRepresentable {
             }
         }
 
-        func scheduleRender(immediate: Bool = false) {
-            guard isReady, let webView else { return }
-
-            // The FileDocument binding is sometimes populated before
-            // updateNSView is called. Use it only to recover non-empty source;
-            // an empty binding must never overwrite an accepted document.
-            if pendingMarkdown.isEmpty,
-               let providedMarkdown = markdownProvider?(),
-               !providedMarkdown.isEmpty {
-                pendingMarkdown = providedMarkdown
-                hasSeenNonEmptyMarkdown = true
-            }
-            let markdown = pendingMarkdown
-            let basePath = pendingBaseDirectory?.path ?? ""
-            if scheduledPayload?.markdown == markdown,
-               scheduledPayload?.basePath == basePath {
-                return
-            }
-            if submittedPayload?.markdown == markdown,
-               submittedPayload?.basePath == basePath {
-                return
-            }
-
-            renderWorkItem?.cancel()
-            scheduledPayload = (markdown, basePath)
-            let workItem = DispatchWorkItem { [weak self, weak webView] in
-                guard let self, let webView else { return }
-                self.scheduledPayload = nil
-                self.submittedPayload = (markdown, basePath)
-                let payload: [String: Any] = [
-                    "markdown": markdown,
-                    "baseDirectory": basePath
-                ]
-                guard
-                    let data = try? JSONSerialization.data(withJSONObject: payload),
-                    let json = String(data: data, encoding: .utf8)
-                else { return }
-
-                webView.evaluateJavaScript("window.mermarkRender(\(json))") { _, error in
-                    if let error {
-                        NSLog("Mermark preview render failed: %@", error.localizedDescription)
-                    }
-                }
-            }
-            renderWorkItem = workItem
-
-            let milliseconds = immediate
-                ? 0
-                : UserDefaults.standard.double(forKey: "previewDebounceMilliseconds")
-            let delay = milliseconds > 0 ? milliseconds / 1000 : (immediate ? 0 : 0.15)
-            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: workItem)
-        }
-
         func userContentController(
             _ userContentController: WKUserContentController,
             didReceive message: WKScriptMessage
@@ -244,23 +186,17 @@ struct PreviewWebView: NSViewRepresentable {
             else { return }
 
             switch action {
-            case "previewReady":
-                readinessRetryCount = 0
-                isReady = true
-                appliedScrollSync = nil
-                applyScrollSync()
-                applyFontSize(pendingFontSize)
-                scheduleRender(immediate: true)
-            case "previewError":
-                let message = body["message"] as? String ?? "Unknown JavaScript error"
-                NSLog("Mermark preview runtime failed: %@", message)
-            case "previewRendered":
-                let markdownLength = (body["markdownLength"] as? NSNumber)?.intValue ?? 0
-                if markdownLength > 0 {
-                    hasCompletedInitialNonEmptyRender = true
-                }
+            case "previewRendered", "previewError":
+                guard let revision = body["revision"] as? Int, let pageID = body["pageID"] as? String else { return }
+                let error = action == "previewError"
+                    ? (body["message"] as? String ?? "预览渲染失败。")
+                    : nil
+                renderQueue.receive(.init(revision: revision, pageID: pageID), error: error)
+                if let error { NSLog("Mermark preview runtime failed: %@", error) }
             case "previewScrolled":
-                guard isScrollSyncEnabled else { return }
+                guard isScrollSyncEnabled, isReady,
+                      let revision = body["revision"] as? Int, let pageID = body["pageID"] as? String,
+                      renderQueue.isLatest(.init(revision: revision, pageID: pageID)) else { return }
                 let line = (body["line"] as? NSNumber)?.intValue ?? 1
                 let fraction = (body["fraction"] as? NSNumber)?.doubleValue ?? 0
                 onSourceScroll?(

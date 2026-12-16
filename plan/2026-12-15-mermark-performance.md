@@ -10,7 +10,7 @@
 
 **设计依据**　[产品设计第 3、5、7、11 节](../PRODUCT_DESIGN.md) · [开发指南](../docs/DEVELOPMENT.md) · [当前功能与构建说明](../README.md)
 
-**计划日期**　2026-12-15　　**基线版本**　0.2.5（7）　　**状态**　第一阶段已在本地分支实现，尚未发布。[查看实测数据和待复测项](mermark-performance-phase1-results.md)。第二、三阶段未开始。
+**计划日期**　2026-12-15　　**基线版本**　0.2.5（7）　　**状态**　第一阶段已在本地分支实现，尚未发布。[第一阶段实测](mermark-performance-phase1-results.md) · [第二阶段实测](mermark-performance-phase2-results.md)。第二阶段任务 4 和 5 已实现。
 
 ## 实施顺序
 
@@ -138,11 +138,12 @@
 
 **接口**　沿用 `SourceScrollPosition(line:fraction:)`。新增 `window.mermarkSetScrollSync(enabled)`，由 Swift 在页面就绪及模式变化时调用。继续使用现有 `previewScrolled` 消息。
 
-- [ ] 写 `testScrollSyncModes` 和 `testScrollAfterResize`。纯预览滚动 100 次应发出 0 条同步消息，分栏下缩放窗口、加载本地图片后仍能定位到同一来源块。
-- [ ] 执行 `./scripts/check.sh`，确认现有纯预览页面仍上报滚动消息。用测试页直接计数，不能只检查 Swift 是否接收。
-- [ ] 原生侧复用任务 1 的行索引，布局请求缩小到可视区或目标行。网页端缓存按源码行及页面位置排序的块映射，按帧合并和二分定位。渲染、图片、字体、图表及尺寸变更时重算失效位置。
-- [ ] 再跑集成测试和分栏双向滚动。检查定位不振荡、无重复回传，记录帧间隔和偏差，验证关闭分栏后同步停止。
-- [ ] 单独提交滚动优化，建议 `perf: limit scroll synchronization to visible split views`。
+- [x] 写 `testScrollSyncModes` 和 `testScrollAfterResize`。纯预览滚动 100 次应发出 0 条同步消息，分栏下缩放窗口、加载本地图片后仍能定位到同一来源块。
+- [x] 执行 `./scripts/check.sh`，确认现有纯预览页面仍上报滚动消息。用测试页直接计数，不能只检查 Swift 是否接收。
+- [x] 原生侧复用任务 1 的行索引，布局请求缩小到可视区或目标行。网页端缓存按源码行及页面位置排序的块映射，按帧合并和二分定位。渲染、图片、字体、图表及尺寸变更时重算失效位置。
+- [x] 再跑集成测试和分栏双向滚动。检查定位不振荡、无重复回传，记录离屏定位偏差，验证关闭分栏后同步停止。
+- [ ] 另测真实窗口双向各 30 秒的帧间隔和掉帧数。
+- [x] 单独提交滚动优化，建议 `perf: limit scroll synchronization to visible split views`。
 
 ### 任务 5 · 保证最新预览并减少页面重建
 
@@ -150,12 +151,13 @@
 
 **接口**　`window.mermarkRender({markdown, baseDirectory, revision})`，`previewRendered` 与 `previewError` 均回传 `revision`。当前页内用递增版本识别新旧，重新加载页面时作废旧回执。导出前等待目标版本完成，渲染失败须告知用户。
 
-- [ ] 写 `testUndoBeforeDebounce` 和 `testLateRender`。已显示 A，输入 B 后马上撤销回 A，等待 B 原定触发时间后界面仍应为 A。再覆盖首次空占位、真实清空和连续快速输入后立即导出。
-- [ ] 执行 `./scripts/check.sh`。使用可控时钟或暂停渲染回执，确认过期任务未被取消时检查能失败。
-- [ ] 先取消旧排队任务，再判断能否复用结果。保留用户预览延迟设置，默认 150 ms。后台准备传输数据，Swift 和 JavaScript 两端只接受最新版本。更新开发指南中的消息约定。
-- [ ] 保留整篇解析作为正确性基准。比较清洗后的块结构，复用未变化节点，更新行映射，优先处理可见块。脚注、引用链接、重复标题、列表或表格导致跨块依赖不明确时整篇更新。查找和导出始终覆盖全文。
-- [ ] 执行 `./scripts/check.sh` 与 `./scripts/benchmark.sh --suite preview`。将增量结果与全量结果对照，核对锚点、查找、相对图片、HTML 与 PDF。普通预览 P95 < 200 ms，默认 150 ms 防抖后约剩 50 ms 完成渲染。
-- [ ] 单独提交调度和页面更新改动，建议 `perf: render the latest revision and reuse unchanged blocks`。
+- [x] 写 `testUndoBeforeDebounce` 和 `testLateRender`。已显示 A，输入 B 后马上撤销回 A，等待 B 原定触发时间后界面仍应为 A。再覆盖首次空占位、真实清空和连续快速输入后立即导出。
+- [x] 执行 `./scripts/check.sh`。使用可控时钟或暂停渲染回执，确认过期任务未被取消时检查能失败。
+- [x] 先取消旧排队任务，再判断能否复用结果。保留用户预览延迟设置，默认 150 ms。将 Markdown 直接作为 WebKit 参数提交，Swift 和 JavaScript 两端只接受最新版本。更新开发指南中的消息约定。
+- [x] 保留整篇解析作为正确性基准。比较清洗后的块结构，同步应用清洗后的变更，复用未变化节点并更新行映射。脚注、引用链接、重复标题、列表或表格导致跨块依赖不明确时整篇更新。查找和导出始终覆盖全文。
+- [x] 执行 `./scripts/check.sh` 与 `./scripts/benchmark.sh --suite preview`。将增量结果与全量结果对照，核对锚点、查找、相对图片、HTML 与 PDF。普通预览采用 150 ms 防抖时，离屏布局至测试回调 P95 < 200 ms。
+- [ ] 在真实预览窗口复测最后一次提交至下一绘制帧的 P95。
+- [x] 单独提交调度和页面更新改动，建议 `perf: render the latest revision and reuse unchanged blocks`。
 
 ### 任务 6 · Mermaid 按需加载和复用
 
