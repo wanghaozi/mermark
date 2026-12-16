@@ -68,6 +68,11 @@ env SDKROOT="$SDK_PATH" CLANG_MODULE_CACHE_PATH="$MODULE_CACHE_DIR" \
   Tests/EditorLifecycleCheck/main.swift -o "$PROJECT_DIR/.build/editor-lifecycle-check"
 "$PROJECT_DIR/.build/editor-lifecycle-check"
 
+echo "Checking PreviewCheck…"
+env SDKROOT="$SDK_PATH" CLANG_MODULE_CACHE_PATH="$MODULE_CACHE_DIR" \
+  swiftc -swift-version 6 -parse-as-library Tests/PreviewCheck/main.swift -o "$PROJECT_DIR/.build/preview-check"
+"$PROJECT_DIR/.build/preview-check"
+
 echo "Checking window layout persistence…"
 /usr/bin/env \
   "SDKROOT=${SDK_PATH}" \

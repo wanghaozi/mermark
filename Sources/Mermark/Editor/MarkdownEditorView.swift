@@ -83,6 +83,7 @@ struct MarkdownEditorView: NSViewRepresentable {
     func updateNSView(_ scrollView: NSScrollView, context: Context) {
         context.coordinator.parent = self
         guard let textView = context.coordinator.textView else { return }
+        context.coordinator.observeScrollView(scrollView)
 
         if context.coordinator.lineWrappingEnabled != lineWrappingEnabled {
             context.coordinator.configureLineWrapping(lineWrappingEnabled, in: scrollView)
@@ -131,6 +132,8 @@ struct MarkdownEditorView: NSViewRepresentable {
         private var highlightTask: Task<Void, Never>?
         private var scrollBoundsObserver: NSObjectProtocol?
         private var scrollReportScheduled = false
+        private var lastReportedScrollY: CGFloat?
+        private var lastReportedSourcePosition: SourceScrollPosition?
         private var isApplyingSourceScroll = false
         var lastHandledRequestID: UUID?
         var lastHandledSourceScrollRequestID: UUID?
@@ -220,6 +223,11 @@ struct MarkdownEditorView: NSViewRepresentable {
         }
 
         func observeScrollView(_ scrollView: NSScrollView) {
+            guard parent.isScrollSyncEnabled else {
+                stopObservingScrollView()
+                return
+            }
+            guard self.scrollView !== scrollView || scrollBoundsObserver == nil else { return }
             stopObservingScrollView()
             self.scrollView = scrollView
             scrollView.contentView.postsBoundsChangedNotifications = true
@@ -228,7 +236,7 @@ struct MarkdownEditorView: NSViewRepresentable {
                 object: scrollView.contentView,
                 queue: .main
             ) { [weak self] _ in
-                Task { @MainActor [weak self] in
+                MainActor.assumeIsolated {
                     self?.scheduleSourceScrollReport()
                 }
             }
@@ -240,6 +248,8 @@ struct MarkdownEditorView: NSViewRepresentable {
             }
             scrollBoundsObserver = nil
             scrollView = nil
+            lastReportedScrollY = nil
+            lastReportedSourcePosition = nil
         }
 
         func configureLineWrapping(_ enabled: Bool, in scrollView: NSScrollView) {
@@ -414,7 +424,7 @@ struct MarkdownEditorView: NSViewRepresentable {
             else { return }
 
             scrollReportScheduled = true
-            DispatchQueue.main.async { [weak self] in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0 / 60) { [weak self] in
                 guard let self else { return }
                 self.scrollReportScheduled = false
                 self.reportSourceScrollPosition()
@@ -424,8 +434,14 @@ struct MarkdownEditorView: NSViewRepresentable {
         private func reportSourceScrollPosition() {
             guard parent.isScrollSyncEnabled,
                   !isApplyingSourceScroll,
+                  let y = scrollView?.contentView.bounds.minY,
+                  lastReportedScrollY.map({ abs($0 - y) >= 0.5 }) ?? true,
                   let position = currentSourceScrollPosition()
             else { return }
+            lastReportedScrollY = y
+            if let last = lastReportedSourcePosition, last.line == position.line,
+               abs(last.fraction - position.fraction) < 0.005 { return }
+            lastReportedSourcePosition = position
             parent.onSourceScroll?(position)
         }
 
@@ -572,7 +588,10 @@ struct MarkdownEditorView: NSViewRepresentable {
                     y: targetY
                 )
 
+                if !highlight, abs(clipView.bounds.minY - targetY) < 0.5 { return }
                 isApplyingSourceScroll = true
+                lastReportedScrollY = nil
+                lastReportedSourcePosition = nil
                 if highlight {
                     NSAnimationContext.runAnimationGroup { context in
                         context.duration = 0.18

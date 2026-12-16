@@ -33,7 +33,7 @@ struct PreviewWebView: NSViewRepresentable {
         context.coordinator.updatePending(markdown: markdown, baseDirectory: baseDirectory)
         context.coordinator.markdownProvider = { markdown }
         context.coordinator.pendingFontSize = fontSize
-        context.coordinator.isScrollSyncEnabled = isScrollSyncEnabled
+        context.coordinator.setScrollSyncEnabled(isScrollSyncEnabled)
         context.coordinator.onSourceScroll = onSourceScroll
         controller.attach(webView)
 
@@ -62,7 +62,7 @@ struct PreviewWebView: NSViewRepresentable {
         }
 
         context.coordinator.markdownProvider = { markdown }
-        context.coordinator.isScrollSyncEnabled = isScrollSyncEnabled
+        context.coordinator.setScrollSyncEnabled(isScrollSyncEnabled)
         context.coordinator.onSourceScroll = onSourceScroll
 
         if markdownChanged {
@@ -97,7 +97,8 @@ struct PreviewWebView: NSViewRepresentable {
         var submittedPayload: (markdown: String, basePath: String)?
         var hasSeenNonEmptyMarkdown = false
         var hasCompletedInitialNonEmptyRender = false
-        var isScrollSyncEnabled = false
+        private(set) var isScrollSyncEnabled = false
+        private var appliedScrollSync: Bool?
         var onSourceScroll: ((SourceScrollPosition) -> Void)?
 
         init(controller: PreviewController) {
@@ -140,6 +141,7 @@ struct PreviewWebView: NSViewRepresentable {
                 if error == nil, (result as? Bool) == true {
                     self.readinessRetryCount = 0
                     self.isReady = true
+                    self.applyScrollSync()
                     self.applyFontSize(self.pendingFontSize)
                     self.scheduleRender(immediate: true)
                     return
@@ -156,6 +158,17 @@ struct PreviewWebView: NSViewRepresentable {
                     self?.confirmJavaScriptReadiness()
                 }
             }
+        }
+
+        func setScrollSyncEnabled(_ enabled: Bool) {
+            isScrollSyncEnabled = enabled
+            applyScrollSync()
+        }
+
+        private func applyScrollSync() {
+            guard let webView, isReady, appliedScrollSync != isScrollSyncEnabled else { return }
+            appliedScrollSync = isScrollSyncEnabled
+            webView.evaluateJavaScript("window.mermarkSetScrollSync(\(isScrollSyncEnabled))")
         }
 
         func applyFontSize(_ size: Double) {
@@ -234,6 +247,8 @@ struct PreviewWebView: NSViewRepresentable {
             case "previewReady":
                 readinessRetryCount = 0
                 isReady = true
+                appliedScrollSync = nil
+                applyScrollSync()
                 applyFontSize(pendingFontSize)
                 scheduleRender(immediate: true)
             case "previewError":

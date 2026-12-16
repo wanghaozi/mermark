@@ -27,9 +27,14 @@
   let activeFindIndex = -1;
   let findError = '';
   let findResultsTruncated = false;
-  let sourceScrollReportFrame = 0;
-  let sourceScrollReportSuppressed = false;
-  let sourceScrollSuppressionTimer = null;
+  const sourceScrollInset = 24;
+  let sourceScrollEnabled = false;
+  let sourceScrollGeometry = null;
+  let sourceScrollFrame = 0;
+  let sourceScrollSuppressedUntil = 0;
+  let editorScrollAnchor = null;
+  let programmaticScrollY = null;
+  let lastReportedPosition = null;
 
   const maxFindResults = 5000;
 
@@ -51,105 +56,151 @@
     return document.scrollingElement || document.documentElement;
   }
 
-  function sourceBlocks() {
-    return [...article.children].filter(node => {
+  function sourceGeometry() {
+    if (sourceScrollGeometry) return sourceScrollGeometry;
+    const root = documentScrollElement();
+    const scrollTop = root.scrollTop;
+    const byLine = [];
+    for (const node of article.children) {
       const start = Number(node.dataset.sourceLineStart);
       const end = Number(node.dataset.sourceLineEnd);
-      return Number.isFinite(start) && Number.isFinite(end);
-    });
+      if (!Number.isInteger(start) || !Number.isInteger(end) || start < 1 || end < start) continue;
+      const rect = node.getBoundingClientRect();
+      const top = rect.top + scrollTop;
+      const height = Math.max(rect.height, 1);
+      byLine.push({ start, end, top, height });
+    }
+    byLine.sort((a, b) => a.start - b.start);
+    const byY = [...byLine].sort((a, b) => (a.top + a.height) - (b.top + b.height));
+    sourceScrollGeometry = { byLine, byY, maxY: Math.max(0, root.scrollHeight - root.clientHeight) };
+    return sourceScrollGeometry;
+  }
+
+  // Return the first entry whose sort key is at least the requested position.
+  function lowerBound(items, threshold, key) {
+    let lo = 0;
+    let hi = items.length;
+    while (lo < hi) {
+      const mid = lo + Math.floor((hi - lo) / 2);
+      if (key(items[mid]) < threshold) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  }
+
+  function invalidateSourceGeometry() {
+    sourceScrollGeometry = null;
+    if (editorScrollAnchor) scheduleSourceScrollFrame();
   }
 
   function suppressSourceScrollReportsFor(milliseconds) {
-    sourceScrollReportSuppressed = true;
-    if (sourceScrollSuppressionTimer) {
-      clearTimeout(sourceScrollSuppressionTimer);
-    }
-    sourceScrollSuppressionTimer = setTimeout(() => {
-      sourceScrollReportSuppressed = false;
-      sourceScrollSuppressionTimer = null;
-    }, Math.max(0, milliseconds));
+    sourceScrollSuppressedUntil = performance.now() + milliseconds;
+    editorScrollAnchor = null;
+    lastReportedPosition = null;
   }
 
-  function reportSourceScrollPosition() {
-    sourceScrollReportFrame = 0;
-    if (sourceScrollReportSuppressed || article.hidden) return;
+  function releaseEditorScrollAnchor() {
+    editorScrollAnchor = null;
+    programmaticScrollY = null;
+    sourceScrollSuppressedUntil = 0;
+  }
 
-    const blocks = sourceBlocks();
-    if (blocks.length === 0) return;
+  function applyEditorScrollAnchor() {
+    const { line, fraction } = editorScrollAnchor;
+    const { byLine, maxY } = sourceGeometry();
+    if (!byLine.length) return;
 
+    // In a gap (for example a blank line), stay at the preceding block.
+    const index = Math.max(0, lowerBound(byLine, line + 1, block => block.start) - 1);
+    const block = byLine[index];
+    const span = block.end - block.start + 1;
+    const offset = clamp(line - block.start + fraction, 0, span);
     const scrollElement = documentScrollElement();
-    const viewportLineY = scrollElement.scrollTop + 24;
-    let selected = blocks[blocks.length - 1];
-    for (const block of blocks) {
-      const rect = block.getBoundingClientRect();
-      const pageBottom = rect.bottom + scrollElement.scrollTop;
-      if (pageBottom >= viewportLineY) {
-        selected = block;
-        break;
-      }
+    const desiredY = clamp(block.top + offset / span * block.height - sourceScrollInset, 0, maxY);
+    if (Math.abs(scrollElement.scrollTop - desiredY) >= 0.5) {
+      scrollElement.scrollTo({ top: desiredY, behavior: 'instant' });
     }
-
-    const rect = selected.getBoundingClientRect();
-    const pageTop = rect.top + scrollElement.scrollTop;
-    const blockHeight = Math.max(rect.height, 1);
-    const blockFraction = clamp(
-      (viewportLineY - pageTop) / blockHeight,
-      0,
-      1
-    );
-    const start = Number(selected.dataset.sourceLineStart);
-    const end = Number(selected.dataset.sourceLineEnd);
-    const sourceSpan = Math.max(1, end - start);
-    const sourceOffset = blockFraction * sourceSpan;
-    const lineOffset = Math.min(Math.floor(sourceOffset), sourceSpan);
-    const line = Math.max(1, start + lineOffset);
-    const fraction = lineOffset >= sourceSpan
-      ? 1
-      : sourceOffset - lineOffset;
-    post('previewScrolled', { line, fraction });
+    programmaticScrollY = scrollElement.scrollTop;
+    lastReportedPosition = null;
   }
 
-  function queueSourceScrollReport() {
-    if (sourceScrollReportSuppressed || sourceScrollReportFrame !== 0) return;
-    sourceScrollReportFrame = requestAnimationFrame(reportSourceScrollPosition);
+  function updateSourceScroll() {
+    sourceScrollFrame = 0;
+    if (!sourceScrollEnabled || article.hidden || activeDiagramDialog?.open) return;
+    if (editorScrollAnchor) {
+      // An incoming editor position or a layout change can move the preview.
+      // Neither should scroll the editor back.
+      applyEditorScrollAnchor();
+      return;
+    }
+
+    const y = documentScrollElement().scrollTop;
+    if (performance.now() < sourceScrollSuppressedUntil) return;
+    if (programmaticScrollY !== null && Math.abs(y - programmaticScrollY) < 1) return;
+    programmaticScrollY = null;
+
+    const { byY } = sourceGeometry();
+    if (!byY.length) return;
+    const pageY = y + sourceScrollInset;
+    const block = byY[Math.min(lowerBound(byY, pageY, item => item.top + item.height), byY.length - 1)];
+    const span = block.end - block.start + 1;
+    const sourceOffset = clamp((pageY - block.top) / block.height, 0, 1) * span;
+    const lineOffset = Math.min(Math.floor(sourceOffset), span - 1);
+    const line = block.start + lineOffset;
+    const fraction = sourceOffset - lineOffset;
+    if (lastReportedPosition?.line === line && Math.abs(lastReportedPosition.fraction - fraction) < 0.005) return;
+    lastReportedPosition = { line, fraction };
+    post('previewScrolled', lastReportedPosition);
+  }
+
+  function scheduleSourceScrollFrame() {
+    if (sourceScrollEnabled && !sourceScrollFrame) sourceScrollFrame = requestAnimationFrame(updateSourceScroll);
+  }
+
+  function onPreviewScroll() {
+    if (editorScrollAnchor && programmaticScrollY !== null
+        && Math.abs(documentScrollElement().scrollTop - programmaticScrollY) < 1) return;
+    // Dragging the scrollbar and keyboard scrolling can move without a wheel event.
+    if (editorScrollAnchor && programmaticScrollY !== null && sourceScrollGeometry) releaseEditorScrollAnchor();
+    scheduleSourceScrollFrame();
+  }
+
+  const sourceResizeObserver = new ResizeObserver(invalidateSourceGeometry);
+
+  function setScrollSync(enabled) {
+    const next = Boolean(enabled);
+    if (sourceScrollEnabled === next) return;
+    sourceScrollEnabled = next;
+    if (next) {
+      sourceResizeObserver.observe(article);
+      window.addEventListener('scroll', onPreviewScroll, { passive: true });
+      window.addEventListener('wheel', releaseEditorScrollAnchor, { passive: true });
+    } else {
+      sourceResizeObserver.disconnect();
+      window.removeEventListener('scroll', onPreviewScroll);
+      window.removeEventListener('wheel', releaseEditorScrollAnchor);
+      if (sourceScrollFrame) cancelAnimationFrame(sourceScrollFrame);
+      sourceScrollFrame = 0;
+      releaseEditorScrollAnchor();
+      lastReportedPosition = null;
+      sourceScrollGeometry = null;
+    }
   }
 
   function scrollToSourcePosition(request) {
-    const line = Math.max(1, Number(request?.line) || 1);
-    const fraction = clamp(Number(request?.fraction) || 0, 0, 1);
-    const blocks = sourceBlocks();
-    if (blocks.length === 0) return;
-
-    let selected = blocks.find(block => {
-      const start = Number(block.dataset.sourceLineStart);
-      const end = Number(block.dataset.sourceLineEnd);
-      return line >= start && line <= Math.max(start, end);
-    });
-    if (!selected) {
-      selected = line < Number(blocks[0].dataset.sourceLineStart)
-        ? blocks[0]
-        : blocks[blocks.length - 1];
-    }
-
-    const scrollElement = documentScrollElement();
-    const rect = selected.getBoundingClientRect();
-    const pageTop = rect.top + scrollElement.scrollTop;
-    const start = Number(selected.dataset.sourceLineStart);
-    const end = Number(selected.dataset.sourceLineEnd);
-    const sourceSpan = Math.max(1, end - start);
-    const sourceOffset = clamp(line - start + fraction, 0, sourceSpan);
-    const targetY = pageTop + (sourceOffset / sourceSpan) * Math.max(rect.height, 1) - 24;
-    const maximumY = Math.max(0, scrollElement.scrollHeight - scrollElement.clientHeight);
-
-    suppressSourceScrollReportsFor(90);
-    scrollElement.scrollTo({
-      top: clamp(targetY, 0, maximumY),
-      behavior: 'auto'
-    });
+    if (!sourceScrollEnabled || activeDiagramDialog?.open) return;
+    editorScrollAnchor = {
+      line: Math.max(1, Math.floor(Number(request?.line) || 1)),
+      fraction: clamp(Number(request?.fraction) || 0, 0, 1)
+    };
+    programmaticScrollY = null;
+    scheduleSourceScrollFrame();
   }
 
-  window.addEventListener('scroll', queueSourceScrollReport, { passive: true });
-  window.addEventListener('resize', queueSourceScrollReport, { passive: true });
+  window.addEventListener('resize', invalidateSourceGeometry, { passive: true });
+  article.addEventListener('load', invalidateSourceGeometry, true);
+  article.addEventListener('error', invalidateSourceGeometry, true);
+  document.fonts?.addEventListener('loadingdone', invalidateSourceGeometry);
 
   function escapeAttribute(value) {
     return String(value)
@@ -994,6 +1045,7 @@
       baseDirectory: String(payload?.baseDirectory || '')
     };
     const source = currentPayload.markdown;
+    invalidateSourceGeometry();
 
     if (!source.trim()) {
       article.replaceChildren();
@@ -1012,6 +1064,7 @@
     rewriteRelativeResources();
     await new Promise(resolve => requestAnimationFrame(resolve));
     await renderMermaidBlocks();
+    invalidateSourceGeometry();
     addCodeCopyButtons();
     if (!findBar.hidden && findInput.value) refreshFind();
   }
@@ -1104,6 +1157,7 @@
   };
 
   window.mermarkScrollToSourcePosition = scrollToSourcePosition;
+  window.mermarkSetScrollSync = setScrollSync;
 
   window.mermarkExportHTML = () => {
     const clone = article.cloneNode(true);
@@ -1156,6 +1210,7 @@
     // root would also resize every rem-based margin and padding in the
     // GitHub stylesheet while leaving its fixed article font-size unchanged.
     article.style.fontSize = px + 'px';
+    invalidateSourceGeometry();
   }
 
   window.mermarkSetFontSize = size => {
