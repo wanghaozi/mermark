@@ -108,12 +108,13 @@ struct PreviewWebView: NSViewRepresentable {
                     resourceHandler.baseDirectory = request.baseDirectory
                     do {
                         _ = try await webView.callAsyncJavaScript(
-                            "window.mermarkRender({markdown, baseDirectory, revision, pageID})",
+                            "window.mermarkRender({markdown, baseDirectory, revision, pageID, diagramDelayMilliseconds})",
                             arguments: [
                                 "markdown": request.markdown,
                                 "baseDirectory": request.baseDirectory?.path ?? "",
                                 "revision": ticket.revision,
-                                "pageID": ticket.pageID
+                                "pageID": ticket.pageID,
+                                "diagramDelayMilliseconds": request.diagramDelayMilliseconds
                             ],
                             in: nil,
                             contentWorld: .page
@@ -186,12 +187,17 @@ struct PreviewWebView: NSViewRepresentable {
             else { return }
 
             switch action {
-            case "previewRendered", "previewError":
+            case "previewRendering", "previewRendered", "previewError":
                 guard let revision = body["revision"] as? Int, let pageID = body["pageID"] as? String else { return }
+                let ticket = PreviewRenderQueue.Ticket(revision: revision, pageID: pageID)
+                if action == "previewRendering" {
+                    renderQueue.beginRendering(ticket)
+                    return
+                }
                 let error = action == "previewError"
                     ? (body["message"] as? String ?? "预览渲染失败。")
                     : nil
-                renderQueue.receive(.init(revision: revision, pageID: pageID), error: error)
+                renderQueue.receive(ticket, error: error, diagramError: body["diagramError"] as? String)
                 if let error { NSLog("Mermark preview runtime failed: %@", error) }
             case "previewScrolled":
                 guard isScrollSyncEnabled, isReady,

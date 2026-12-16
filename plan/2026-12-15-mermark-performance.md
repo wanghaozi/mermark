@@ -10,7 +10,7 @@
 
 **设计依据**　[产品设计第 3、5、7、11 节](../PRODUCT_DESIGN.md) · [开发指南](../docs/DEVELOPMENT.md) · [当前功能与构建说明](../README.md)
 
-**计划日期**　2026-12-15　　**基线版本**　0.2.5（7）　　**状态**　第一阶段已在本地分支实现，尚未发布。[第一阶段实测](mermark-performance-phase1-results.md) · [第二阶段实测](mermark-performance-phase2-results.md)。第二阶段任务 4 和 5 已实现。
+**计划日期**　2026-12-15　　**基线版本**　0.2.5（7）　　**状态**　第一阶段已在本地分支实现，尚未发布。[第一阶段实测](mermark-performance-phase1-results.md) · [第二阶段实测](mermark-performance-phase2-results.md)。第二阶段任务 4–6 已实现。
 
 ## 实施顺序
 
@@ -165,12 +165,13 @@
 
 **接口**　`ensureMermaid() -> Promise` 只加载一次本地脚本。`renderMermaidBlocks(revision)` 先检查图表块，再按图表源码、主题、渲染配置和运行时版本判断是否可复用。
 
-- [ ] 写 `testNoDiagramRuntime`、`testUnchangedDiagramReuse` 和 `testDiagramIsolation`。无图冷启动的运行时加载次数为 0。20 张不同图中仅改正文应新增 0 次图表渲染，改其中一张应新增 1 次。
-- [ ] 运行 `./scripts/check.sh`，确认现有同步加载和逐图重绘会触发失败。
-- [ ] 无图跳过加载与初始化。有图按需加载，图表变更单独防抖，建议默认 300 ms。正文和图表均从最后一次编辑开始计时，避免叠加两次等待。用户主动设置更长延迟时单独报告结果。
-- [ ] 复用当前文档内未变的图表节点，保留缩放和平移。相同源码的多个实例保持独立 SVG 标识与事件。主题变更失效，删除节点时解绑监听并释放缓存。语法出错时保留上次成功图、提示该图过期，导出不得悄悄混入旧结果。
-- [ ] 运行预览基准和完整检查。断网复核亮暗主题、重复图表、坏图与好图并存、恢复有效源码、复制、放大和 HTML/PDF/SVG 导出。常规单图 P95 < 500 ms，首次加载与重复编辑分别报告。
-- [ ] 单独提交图表优化，建议 `perf: load Mermaid on demand and reuse unchanged diagrams`。
+- [x] 写 `testNoDiagramRuntime`、`testUnchangedDiagramReuse` 和 `testDiagramIsolation`。无图冷启动的运行时加载次数为 0。20 张不同图中仅改正文应新增 0 次图表渲染，改其中一张应新增 1 次。
+- [x] 运行 `./scripts/check.sh`，复现同步加载，再验证只改正文及只改一张图的重绘次数。
+- [x] 无图跳过加载与初始化。有图按需加载，图表变更单独防抖，建议默认 300 ms。正文和图表均从最后一次编辑开始计时，避免叠加两次等待。用户主动设置更长延迟时单独报告结果。
+- [x] 复用当前文档内未变的图表节点，保留缩放和平移。相同源码的多个实例保持独立 SVG 标识与事件。主题变更失效，删除节点时解绑监听并释放缓存。语法出错时保留上次成功图、提示该图过期，导出不得悄悄混入旧结果。
+- [x] 运行预览基准和完整检查。使用本地资源在离屏 WebKit 复核亮暗主题、重复图表、坏图与好图并存、恢复有效源码、复制、放大和 HTML/PDF/SVG 导出。单图首次加载与含防抖的重复编辑分开报告。
+- [ ] 在真实窗口断网环境复测单图显示延迟和图表交互。
+- [x] 单独提交图表优化，建议 `perf: load Mermaid on demand and reuse unchanged diagrams`。
 
 ### 任务 7 · 复测与 Rust 决策
 

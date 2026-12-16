@@ -15,7 +15,8 @@
   const media = window.matchMedia('(prefers-color-scheme: dark)');
   let currentPayload = { markdown: '', baseDirectory: '' };
   let diagramSequence = 0;
-  let activeDiagramControllers = [];
+  let diagramRecords = [];
+  let diagramTimer = null;
   let activeDiagramDialog = null;
   let bodyBlocks = null;
   let runtimeErrorBox = null;
@@ -925,16 +926,9 @@
     requestAnimationFrame(() => stage.focus({ preventScroll: true }));
   }
 
-  function disposeDiagramInteractions() {
-    activeDiagramControllers.forEach(controller => controller.destroy());
-    activeDiagramControllers = [];
-    if (activeDiagramDialog?.open) activeDiagramDialog.close();
-  }
-
-  function makeDiagramCard(source, index) {
+  function makeDiagramCard() {
     const card = document.createElement('div');
     card.className = 'diagram-card';
-    card.dataset.diagramIndex = String(index + 1);
 
     const tools = document.createElement('div');
     tools.className = 'diagram-tools';
@@ -943,7 +937,6 @@
     const copySourceButton = document.createElement('button');
     copySourceButton.type = 'button';
     copySourceButton.textContent = '复制源码';
-    copySourceButton.addEventListener('click', () => post('copyText', { text: source }));
 
     const copySVGButton = document.createElement('button');
     copySVGButton.type = 'button';
@@ -963,83 +956,206 @@
     const stage = document.createElement('div');
     stage.className = 'diagram-stage';
     stage.setAttribute('role', 'img');
-    stage.setAttribute('aria-label', `Mermaid 图表 ${index + 1}`);
     card.append(tools, stage);
 
-    return { card, stage, openButton, copySVGButton, saveSVGButton };
+    return { card, stage, openButton, copySourceButton, copySVGButton, saveSVGButton };
   }
 
-  async function renderMermaidBlocks(job) {
-    if (!window.mermaid) {
-      throw new Error('Mermaid runtime failed to load');
-    }
-
-    mermaid.initialize({
+  function diagramConfig() {
+    return {
       startOnLoad: false,
       securityLevel: 'strict',
       suppressErrorRendering: true,
       theme: media.matches ? 'dark' : 'default',
       flowchart: { htmlLabels: false, useMaxWidth: true },
       sequence: { useMaxWidth: true }
-    });
-
-    const blocks = [...article.querySelectorAll(diagramSelector)];
-    if (blocks.length === 0 && /```\s*mermaid\b/i.test(currentPayload.markdown)) {
-      const codeNodes = [...article.querySelectorAll('code')];
-      const classes = codeNodes.map(code => code.className || '(no class)').join(', ');
-      throw new Error(`Mermaid block detection failed: ${codeNodes.length} code nodes; ${classes}`);
-    }
-    for (const [index, code] of blocks.entries()) {
-      if (!isCurrent(job)) return;
-      const source = code.textContent || '';
-      const { card, stage, openButton, copySVGButton, saveSVGButton } = makeDiagramCard(source, index);
-      const sourceContainer = code.parentElement;
-      const sourceStart = sourceContainer?.dataset.sourceLineStart;
-      const sourceEnd = sourceContainer?.dataset.sourceLineEnd;
-      if (sourceStart && sourceEnd) {
-        card.dataset.sourceLineStart = sourceStart;
-        card.dataset.sourceLineEnd = sourceEnd;
-      }
-      code.parentElement.replaceWith(card);
-
-      try {
-        const id = `mermark-diagram-${Date.now()}-${diagramSequence++}`;
-        const rendered = await mermaid.render(id, source);
-        if (!isCurrent(job)) return;
-        stage.innerHTML = DOMPurify.sanitize(rendered.svg, {
-          USE_PROFILES: { svg: true, svgFilters: true },
-          ADD_TAGS: ['foreignObject']
-        });
-        const svg = stage.querySelector('svg');
-        if (!svg) throw new Error('Mermaid did not return SVG output');
-        const svgMarkup = svg.outerHTML;
-        const getSVG = () => svgMarkup;
-        const controller = attachDiagramNavigation(stage, svg);
-        activeDiagramControllers.push(controller);
-        openButton.disabled = false;
-        openButton.addEventListener('click', () => openDiagramDialog(svgMarkup, index));
-        copySVGButton.disabled = false;
-        copySVGButton.addEventListener('click', () => post('copyText', { text: getSVG() }));
-        saveSVGButton.disabled = false;
-        saveSVGButton.addEventListener('click', () => post('saveSVG', {
-          text: getSVG(),
-          name: `diagram-${index + 1}`
-        }));
-        rendered.bindFunctions?.(stage);
-      } catch (error) {
-        if (!isCurrent(job)) return;
-        stage.removeAttribute('role');
-        const errorBox = document.createElement('div');
-        errorBox.className = 'diagram-error';
-        const title = document.createElement('strong');
-        title.textContent = 'Mermaid 语法错误';
-        const details = document.createTextNode(normalizeMermaidError(error));
-        errorBox.append(title, details);
-        stage.replaceChildren(errorBox);
-      }
-    }
+    };
   }
 
+  const mermaidScript = 'vendor/mermaid.min.js';
+  let mermaidReady = null;
+  let initializedMermaidKey = null;
+
+  function ensureMermaid() {
+    if (!mermaidReady) {
+      const script = document.createElement('script');
+      script.src = mermaidScript;
+      mermaidReady = new Promise((resolve, reject) => {
+        script.addEventListener('load', () => {
+          if (window.mermaid?.render) resolve(window.mermaid);
+          else reject(new Error('Mermaid runtime failed to initialize'));
+        }, { once: true });
+        script.addEventListener('error', () => reject(new Error('Mermaid runtime failed to load')), { once: true });
+        document.head.append(script);
+      }).catch(error => {
+        script.remove();
+        mermaidReady = null;
+        throw error;
+      });
+    }
+    return mermaidReady;
+  }
+
+  function makeDiagramRecord() {
+    const record = makeDiagramCard();
+    record.source = '';
+    record.renderedSource = null;
+    record.configKey = null;
+    record.attemptedSource = null;
+    record.attemptedConfig = null;
+    record.status = document.createElement('div');
+    record.status.className = 'diagram-error';
+    record.status.setAttribute('aria-live', 'polite');
+    record.status.hidden = true;
+    record.card.append(record.status);
+
+    record.copySourceButton.addEventListener('click', () => post('copyText', { text: record.source }));
+    record.copySVGButton.addEventListener('click', () => {
+      if (!record.copySVGButton.disabled) post('copyText', { text: record.svgMarkup });
+    });
+    record.saveSVGButton.addEventListener('click', () => {
+      if (!record.saveSVGButton.disabled) post('saveSVG', { text: record.svgMarkup, name: `diagram-${record.index + 1}` });
+    });
+    record.openButton.addEventListener('click', () => {
+      if (record.openButton.disabled) return;
+      openDiagramDialog(record.svgMarkup, record.index);
+    });
+    return record;
+  }
+
+  function setDiagramStatus(record, message = '') {
+    record.status.textContent = message;
+    record.status.hidden = !message;
+    const enabled = Boolean(record.svgMarkup) && !message;
+    record.openButton.disabled = !enabled;
+    record.copySVGButton.disabled = !enabled;
+    record.saveSVGButton.disabled = !enabled;
+  }
+
+  function reconcileDiagrams(fragment, configKey) {
+    const items = [...fragment.querySelectorAll(diagramSelector)].map(code => ({
+      placeholder: code.parentElement,
+      source: code.textContent || '',
+      start: code.parentElement.dataset.sourceLineStart,
+      end: code.parentElement.dataset.sourceLineEnd,
+      record: null
+    }));
+    const unused = new Set(diagramRecords);
+    const byLine = new Map(diagramRecords.map(record => [record.card.dataset.sourceLineStart, record]));
+    const bySource = new Map();
+    for (const record of [...diagramRecords].reverse()) {
+      if (!bySource.has(record.source)) bySource.set(record.source, []);
+      bySource.get(record.source).push(record);
+    }
+
+    // Match the common ends first. An edit can shift the source lines of
+    // identical siblings, so line numbers alone cannot select the instance.
+    const match = (item, record) => {
+      if (record?.source !== item.source || !unused.delete(record)) return false;
+      item.record = record;
+      return true;
+    };
+    let start = 0;
+    while (start < items.length && match(items[start], diagramRecords[start])) start++;
+    let nextEnd = items.length;
+    let priorEnd = diagramRecords.length;
+    while (nextEnd > start && priorEnd > start && match(items[nextEnd - 1], diagramRecords[priorEnd - 1])) {
+      nextEnd--;
+      priorEnd--;
+    }
+    for (const item of items) {
+      if (!item.record) match(item, byLine.get(item.start));
+    }
+    for (const item of items) {
+      if (item.record) continue;
+      const matches = bySource.get(item.source);
+      while (matches?.length) {
+        const record = matches.pop();
+        if (unused.delete(record)) {
+          item.record = record;
+          break;
+        }
+      }
+    }
+    if (items.length === diagramRecords.length) {
+      items.forEach((item, index) => {
+        if (item.record) return;
+        const sameLine = byLine.get(item.start);
+        const previous = unused.has(sameLine) ? sameLine : diagramRecords[index];
+        if (unused.delete(previous)) item.record = previous;
+      });
+    }
+
+    const pending = [];
+    diagramRecords = items.map((item, index) => {
+      const record = item.record ?? makeDiagramRecord();
+      record.source = item.source;
+      record.index = index;
+      record.card.dataset.diagramIndex = String(index + 1);
+      record.stage.setAttribute('aria-label', `Mermaid 图表 ${index + 1}`);
+      for (const [key, value] of [['sourceLineStart', item.start], ['sourceLineEnd', item.end]]) {
+        if (value) record.card.dataset[key] = value;
+        else delete record.card.dataset[key];
+      }
+      if (record.renderedSource === item.source && record.configKey === configKey) {
+        record.error = null;
+        setDiagramStatus(record);
+      } else if (record.attemptedSource === item.source && record.attemptedConfig === configKey && record.error) {
+        setDiagramStatus(record, record.error);
+      } else {
+        record.error = null;
+        setDiagramStatus(record, record.svgMarkup ? '图表更新中，暂显示上次成功结果。' : '图表渲染中…');
+        pending.push(record);
+      }
+      item.placeholder.replaceWith(record.card);
+      return record;
+    });
+    for (const record of unused) record.navigation?.destroy();
+    return pending;
+  }
+
+  async function renderMermaidBlocks(job, pending, config, configKey) {
+    const runtime = await ensureMermaid();
+    if (!isCurrent(job)) return;
+    if (initializedMermaidKey !== configKey) {
+      runtime.initialize(config);
+      initializedMermaidKey = configKey;
+    }
+
+    for (const record of pending) {
+      if (!isCurrent(job)) return;
+      const source = record.source;
+      try {
+        const id = `mermark-diagram-${Date.now()}-${diagramSequence++}`;
+        const rendered = await runtime.render(id, source);
+        if (!isCurrent(job)) return;
+        const fragment = DOMPurify.sanitize(rendered.svg, {
+          USE_PROFILES: { svg: true, svgFilters: true },
+          ADD_TAGS: ['foreignObject'],
+          RETURN_DOM_FRAGMENT: true
+        });
+        const svg = fragment.querySelector('svg');
+        if (!svg) throw new Error('Mermaid did not return SVG output');
+        const markup = svg.outerHTML;
+        record.navigation?.destroy();
+        record.navigation = attachDiagramNavigation(record.stage, svg);
+        rendered.bindFunctions?.(record.stage);
+        record.svgMarkup = markup;
+        record.renderedSource = source;
+        record.configKey = configKey;
+        record.error = null;
+        setDiagramStatus(record);
+      } catch (error) {
+        if (!isCurrent(job)) return;
+        const stale = record.svgMarkup ? '暂显示上次成功结果。' : '';
+        record.error = `Mermaid 渲染失败。${stale}${normalizeMermaidError(error)}`;
+        setDiagramStatus(record, record.error);
+      }
+      record.attemptedSource = source;
+      record.attemptedConfig = configKey;
+      invalidateSourceGeometry();
+    }
+  }
   function reconcileBody(fragment, canReuse) {
     if (!canReuse) {
       article.replaceChildren(fragment);
@@ -1090,9 +1206,9 @@
   const markdownRenderer = buildMarkdownRenderer();
   const diagramSelector = 'pre > code:is([class~="language-mermaid" i], [class~="lang-mermaid" i], [class~="mermaid" i])';
 
-  function renderBody(job) {
+  function renderBody(job, configKey) {
     const directoryChanged = currentPayload.baseDirectory !== job.baseDirectory;
-    disposeDiagramInteractions();
+    if (activeDiagramDialog?.open) activeDiagramDialog.close();
     clearFindHighlights();
     runtimeErrorBox?.remove();
     runtimeErrorBox = null;
@@ -1101,12 +1217,14 @@
     const source = job.markdown;
 
     if (!source.trim()) {
+      for (const record of diagramRecords) record.navigation?.destroy();
+      diagramRecords = [];
       article.replaceChildren();
       bodyBlocks = null;
       article.hidden = true;
       emptyState.hidden = false;
       refreshFind();
-      return false;
+      return [];
     }
 
     article.hidden = false;
@@ -1117,18 +1235,22 @@
     const html = markdownRenderer.render(source, environment);
     const fragment = sanitizeHTML(html);
     rewriteRelativeResources(fragment);
-    const hasDiagrams = Boolean(fragment.querySelector(diagramSelector));
-    const canReuse = !hasDiagrams && !environment.references && !environment.footnotes && !environment.duplicateHeading;
+    const pending = reconcileDiagrams(fragment, configKey);
+    const canReuse = !diagramRecords.length && !environment.references && !environment.footnotes && !environment.duplicateHeading;
     if (directoryChanged) bodyBlocks = null;
     reconcileBody(fragment, canReuse);
     addCodeCopyButtons();
     if (!findBar.hidden && findInput.value) refreshFind();
-    return hasDiagrams;
+    return pending;
   }
 
   function expectRevision(revision, pageID = '') {
     if (currentPageID === null) currentPageID = pageID;
     if (pageID !== currentPageID || !Number.isSafeInteger(revision) || revision < latestRevision) return false;
+    if (revision > latestRevision) {
+      clearTimeout(diagramTimer);
+      diagramTimer = null;
+    }
     latestRevision = revision;
     return true;
   }
@@ -1140,7 +1262,10 @@
   function renderCompleted(job) {
     if (!isCurrent(job)) return;
     completedPayload = job;
-    post('previewRendered', { revision: job.revision, pageID: job.pageID });
+    const diagramError = diagramRecords.some(record => record.error)
+      ? '部分 Mermaid 图表渲染失败，请修正图表后再导出。'
+      : null;
+    post('previewRendered', { revision: job.revision, pageID: job.pageID, diagramError });
   }
 
   function requestRender(payload, force = false) {
@@ -1148,44 +1273,60 @@
       markdown: String(payload?.markdown ?? ''),
       baseDirectory: String(payload?.baseDirectory ?? ''),
       revision: Number(payload?.revision),
-      pageID: String(payload?.pageID ?? '')
+      pageID: String(payload?.pageID ?? ''),
+      diagramDelayMilliseconds: force ? 0 : Math.max(0, Math.min(300, Number(payload?.diagramDelayMilliseconds) || 0))
     };
     if (!expectRevision(job.revision, job.pageID)) return;
     if (!force && activeRender?.revision === job.revision) return;
     activeRender = job;
-    if (!force && completedPayload?.markdown === job.markdown && completedPayload.baseDirectory === job.baseDirectory) {
+    clearTimeout(diagramTimer);
+    diagramTimer = null;
+    if (force) post('previewRendering', { revision: job.revision, pageID: job.pageID });
+    const config = diagramConfig();
+    // The bundled asset is fixed for the lifetime of this preview page.
+    const configKey = JSON.stringify([mermaidScript, config]);
+    job.configKey = configKey;
+    if (!force && completedPayload?.markdown === job.markdown && completedPayload.baseDirectory === job.baseDirectory
+        && (!diagramRecords.length || completedPayload.configKey === configKey)) {
+      currentPayload = job;
       renderCompleted(job);
       return;
     }
 
     completedPayload = null;
     try {
-      const hasDiagrams = renderBody(job);
-      if (!hasDiagrams) {
+      const pending = renderBody(job, configKey);
+      if (!pending.length) {
         renderCompleted(job);
         return;
       }
 
       // Mermaid's renderer is shared. Serialize diagram work while allowing
       // the latest HTML to replace the visible body immediately.
-      diagramWork = diagramWork.then(async () => {
-        if (!isCurrent(job)) return;
-        try {
-          await renderMermaidBlocks(job);
-          invalidateSourceGeometry();
-          if (isCurrent(job) && !findBar.hidden && findInput.value) refreshFind();
-          renderCompleted(job);
-        } catch (error) {
-          if (isCurrent(job)) showPreviewError(error, job);
-        }
-      });
+      const draw = () => {
+        diagramTimer = null;
+        diagramWork = diagramWork.then(async () => {
+          if (!isCurrent(job)) return;
+          try {
+            await renderMermaidBlocks(job, pending, config, configKey);
+            invalidateSourceGeometry();
+            if (isCurrent(job) && !findBar.hidden && findInput.value) refreshFind();
+            renderCompleted(job);
+          } catch (error) {
+            if (isCurrent(job)) showPreviewError(error, job);
+          }
+        });
+      };
+      if (job.diagramDelayMilliseconds > 0) diagramTimer = setTimeout(draw, job.diagramDelayMilliseconds);
+      else draw();
     } catch (error) {
       showPreviewError(error, job);
     }
   }
 
   function isRenderedRevision(revision, pageID) {
-    return completedPayload?.revision === revision && latestRevision === revision && currentPageID === pageID;
+    return completedPayload?.revision === revision && latestRevision === revision && currentPageID === pageID
+      && diagramRecords.every(record => !record.error);
   }
 
   function showPreviewError(error, job) {
@@ -1240,6 +1381,9 @@
   window.mermarkSetScrollSync = setScrollSync;
 
   window.mermarkExportHTML = () => {
+    if (!completedPayload || !isRenderedRevision(completedPayload.revision, completedPayload.pageID)) {
+      throw new Error('Preview or Mermaid diagrams are not ready for export');
+    }
     const clone = article.cloneNode(true);
     clone.querySelectorAll('mark.mermark-find-match').forEach(mark => {
       mark.replaceWith(document.createTextNode(mark.textContent || ''));

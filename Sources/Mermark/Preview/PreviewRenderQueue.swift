@@ -8,6 +8,7 @@ final class PreviewRenderQueue {
         let markdown: String
         let baseDirectory: URL?
         let revision: Int
+        var diagramDelayMilliseconds: Double = 0
     }
 
     struct Ticket: Equatable {
@@ -30,6 +31,7 @@ final class PreviewRenderQueue {
     private var pageID = UUID().uuidString
     private var changeID: UUID?
     private var revision = 0
+    private var editedAt = ContinuousClock.now
     private var work: Task<Void, Never>?
     private let delay: () -> Duration
 
@@ -46,6 +48,7 @@ final class PreviewRenderQueue {
         work?.cancel()
         work = nil
         revision += 1
+        editedAt = .now
         latest = Request(markdown: markdown, baseDirectory: baseDirectory, revision: revision)
         failure = nil
         guard isReady else { return }
@@ -88,18 +91,30 @@ final class PreviewRenderQueue {
     }
 
     private func submitLatest() {
-        guard isReady, let latest, let ticket = latestTicket, submitted != ticket else { return }
+        guard isReady, var request = latest, let ticket = latestTicket, submitted != ticket else { return }
+        if submitted != nil {
+            // The 300 ms budget starts at the edit, just like the body delay.
+            let remaining = max(.zero, .milliseconds(300) - editedAt.duration(to: .now)).components
+            request.diagramDelayMilliseconds = Double(remaining.seconds) * 1000
+                + Double(remaining.attoseconds) / 1e15
+        }
         submitted = ticket
-        onSubmit?(latest, ticket)
+        onSubmit?(request, ticket)
     }
 
-    func receive(_ ticket: Ticket, error: String? = nil) {
+    func beginRendering(_ ticket: Ticket) {
+        guard ticket == latestTicket, ticket == submitted else { return }
+        completed = nil
+        failure = nil
+    }
+
+    func receive(_ ticket: Ticket, error: String? = nil, diagramError: String? = nil) {
         guard ticket == latestTicket, ticket == submitted else { return }
         if let error {
             failure = Failure(message: error)
             completed = nil
         } else {
-            failure = nil
+            failure = diagramError.map { Failure(message: $0) }
             completed = ticket
         }
     }

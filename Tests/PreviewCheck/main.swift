@@ -13,12 +13,22 @@ final class PreviewPage: NSObject, WKScriptMessageHandler {
     private(set) var web: WKWebView!
     var onMessage: (([String: Any]) -> Void)?
 
-    func load(resources: LocalResourceSchemeHandler? = nil) async throws {
+    func load(resources: LocalResourceSchemeHandler? = nil, trackTheme: Bool = false) async throws {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
         if #available(macOS 14, *) { config.preferences.inactiveSchedulingPolicy = .none }
         config.userContentController.add(self, name: "mermark")
         if let resources { config.setURLSchemeHandler(resources, forURLScheme: "mermark-resource") }
+        if trackTheme {
+            config.userContentController.addUserScript(WKUserScript(source: """
+                const readMedia = window.matchMedia.bind(window);
+                window.matchMedia = query => {
+                  const result = readMedia(query);
+                  if (query === '(prefers-color-scheme: dark)') window.testTheme = result;
+                  return result;
+                };
+                """, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        }
         web = WKWebView(frame: NSRect(x: 0, y: 0, width: 640, height: 480), configuration: config)
         let url = URL(fileURLWithPath: "Sources/Mermark/Resources/preview.html")
         web.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
@@ -75,6 +85,10 @@ struct PreviewCheck {
     @MainActor static func main() async {
         _ = NSApplication.shared
         do {
+            try await testNoDiagramRuntime()
+            try await testUnchangedDiagramReuse()
+            try await testDiagramIsolation()
+            try await testDiagramThemeAndActions()
             try await testScrollSyncModes()
             try await testScrollAfterResize()
             try await testLateRender()
@@ -166,7 +180,8 @@ struct PreviewCheck {
         let page = PreviewPage()
         defer { page.close() }
         try await page.load()
-        try await page.render("# A")
+        try await page.render(chart("Warmup"))
+        try await page.render("# A", revision: 2)
         _ = try await page.js("""
             const original = mermaid.render;
             mermaid.render = (id, source) => new Promise(resolve => {
@@ -175,20 +190,32 @@ struct PreviewCheck {
                 resolve({ svg: '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"></svg>' });
               };
             });
-            mermarkRender({markdown: delayedSource, revision: 2, baseDirectory: ''});
+            mermarkRender({markdown: delayedSource, revision: 3, baseDirectory: ''});
             for (let i = 0; i < 60 && !window.releaseTestDiagram; i++) {
               await new Promise(resolve => setTimeout(resolve, 10));
             }
             if (!window.releaseTestDiagram) throw new Error('Expected a delayed diagram');
-            mermarkRender({markdown: '# A', revision: 3, baseDirectory: ''});
+            mermarkRender({markdown: '# A', revision: 4, baseDirectory: ''});
             window.releaseTestDiagram();
             """, arguments: ["delayedSource": "# Delayed B\n\n```Mermaid\ngraph LR\nA-->B\n```"])
         try await Task.sleep(for: .milliseconds(300))
         let text = try await page.js("return document.querySelector('#markdown-body h1')?.textContent") as? String
         try require(text?.contains("A") == true && text?.contains("Delayed") == false, "a delayed render overwrote the latest revision")
         try require(page.messages.contains(where: {
-            $0["action"] as? String == "previewRendered" && ($0["revision"] as? NSNumber)?.intValue == 3
+            $0["action"] as? String == "previewRendered" && ($0["revision"] as? NSNumber)?.intValue == 4
         }), "the latest revision did not acknowledge completion")
+
+        let skipped = try await page.js("""
+            let draws = 0;
+            const draw = mermaid.render.bind(mermaid);
+            mermaid.render = (...args) => { draws++; return draw(...args); };
+            mermarkRender({markdown: delayedSource, revision: 5, diagramDelayMilliseconds: 100});
+            mermarkExpectRevision(6, '');
+            mermarkRender({markdown: '# A', revision: 6});
+            await new Promise(resolve => setTimeout(resolve, 160));
+            return draws === 0 && mermarkIsRenderedRevision(6, '');
+            """, arguments: ["delayedSource": chart("Cancelled")]) as? Bool
+        try require(skipped == true, "the diagram debounce drew an obsolete revision")
     }
 
     @MainActor static func testUndoBeforeDebounce() async throws {
@@ -202,7 +229,8 @@ struct PreviewCheck {
                   ["previewRendered", "previewError"].contains(action),
                   let revision = body["revision"] as? Int,
                   let pageID = body["pageID"] as? String else { return }
-            queue.receive(.init(revision: revision, pageID: pageID), error: body["message"] as? String)
+            queue.receive(.init(revision: revision, pageID: pageID), error: body["message"] as? String,
+                          diagramError: body["diagramError"] as? String)
         }
         queue.onExpect = { [weak page] ticket in
             page?.web.evaluateJavaScript("mermarkExpectRevision(\(ticket.revision), '\(ticket.pageID)')")
@@ -308,5 +336,157 @@ struct PreviewCheck {
         try await Task.sleep(for: .milliseconds(250))
         let matched = try await page.js("return !!document.querySelector('#markdown-body mark.mermark-find-match')") as? Bool
         try require(matched == true, "find missed changed preview text")
+    }
+    static func chart(_ label: String) -> String {
+        "~~~mermaid\nflowchart LR\nA[\(label)] --> B[End]\n~~~"
+    }
+
+    @MainActor static func testNoDiagramRuntime() async throws {
+        let page = PreviewPage()
+        defer { page.close() }
+        try await page.load()
+        try await page.render("# Text only\n\nNo diagrams here.")
+        let skipped = try await page.js("""
+            return typeof window.mermaid === 'undefined'
+                && !document.querySelector('script[src$="mermaid.min.js"]');
+            """) as? Bool
+        try require(skipped == true, "a diagram-free page loaded the Mermaid runtime")
+    }
+
+    @MainActor static func testUnchangedDiagramReuse() async throws {
+        let page = PreviewPage()
+        defer { page.close() }
+        try await page.load()
+        let diagrams = (1...20).map { chart("Diagram \($0)") }
+        try await page.render("# Original\n\n" + diagrams.joined(separator: "\n\n"))
+        let initialized = try await page.js("""
+            window.savedCards = [...document.querySelectorAll('.diagram-card')];
+            window.savedSVG = savedCards[0]?.querySelector('.diagram-canvas > svg');
+            // Let the newly attached controls fit the diagram before testing user zoom.
+            await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+            const stage = savedCards[0].querySelector('.diagram-stage');
+            const initialTransform = stage.querySelector('.diagram-canvas').style.transform;
+            stage.querySelector('button[title="放大图表"]').click();
+            window.savedTransform = stage.querySelector('.diagram-canvas').style.transform;
+            window.diagramRenders = 0;
+            const draw = mermaid.render.bind(mermaid);
+            mermaid.render = (...args) => { diagramRenders++; return draw(...args); };
+            return savedCards.length === 20 && !!savedSVG && savedTransform !== initialTransform;
+            """) as? Bool
+        try require(initialized == true, "the fixture did not render all 20 diagrams")
+        try await page.render("# Edited\n\nInserted paragraph.\n\n" + diagrams.joined(separator: "\n\n"), revision: 2)
+        let untouched = try await page.js("""
+            const cards = [...document.querySelectorAll('.diagram-card')];
+            return diagramRenders === 0
+              && cards.every((card, index) => card === savedCards[index])
+              && cards[0].querySelector('.diagram-canvas > svg') === savedSVG
+              && cards[0].querySelector('.diagram-canvas').style.transform === savedTransform
+              && cards[0].dataset.sourceLineStart === '5'
+              && document.querySelectorAll('script[src$="mermaid.min.js"]').length === 1;
+            """) as? Bool
+        try require(untouched == true, "an edit to prose re-rendered or replaced an unchanged diagram")
+        var changed = diagrams
+        changed[10] = chart("Replacement")
+        try await page.render("# Edited\n\nInserted paragraph.\n\n" + changed.joined(separator: "\n\n"), revision: 3)
+        let one = try await page.js("""
+            const cards = [...document.querySelectorAll('.diagram-card')];
+            return diagramRenders === 1
+              && cards.every((card, index) => index === 10 || card === savedCards[index])
+              && cards[10].querySelector('.diagram-canvas > svg')?.textContent.includes('Replacement');
+            """) as? Bool
+        try require(one == true, "editing one diagram affected other diagrams")
+    }
+
+    @MainActor static func testDiagramIsolation() async throws {
+        let page = PreviewPage()
+        defer { page.close() }
+        try await page.load()
+        let shared = chart("Shared")
+        try await page.render([shared, shared, chart("Survivor")].joined(separator: "\n\n"))
+        let distinct = try await page.js("""
+            const svgs = [...document.querySelectorAll('.diagram-canvas > svg')];
+            window.firstDiagram = svgs[0];
+            window.secondDiagram = svgs[1];
+            window.thirdDiagram = svgs[2];
+            return svgs.length === 3 && !!svgs[0].id && svgs[0].id !== svgs[1].id;
+            """) as? Bool
+        try require(distinct == true, "identical diagrams shared an SVG ID")
+        let broken = "~~~mermaid\nnot a diagram\n~~~"
+        try await page.render([broken, shared, chart("Survivor")].joined(separator: "\n\n"), revision: 2)
+        let isolated = try await page.js("""
+            const cards = [...document.querySelectorAll('.diagram-card')];
+            const svgs = cards.map(card => card.querySelector('.diagram-canvas > svg'));
+            return svgs[0] === firstDiagram && svgs[1] === secondDiagram
+              && cards[0].textContent.includes('上次成功')
+              && cards[0].querySelector('.diagram-tools button[title="放大查看"]').disabled
+              && svgs[2] === thirdDiagram
+              && !mermarkIsRenderedRevision(2, '');
+            """) as? Bool
+        try require(isolated == true, "a bad diagram hid its previous image, disturbed a good diagram or allowed stale export")
+        let error = page.messages.last { $0["action"] as? String == "previewRendered" }?["diagramError"] as? String
+        let queue = PreviewRenderQueue(delay: { .zero })
+        queue.update(markdown: broken, baseDirectory: nil, changeID: UUID())
+        var submitted: PreviewRenderQueue.Ticket?
+        queue.onSubmit = { _, ticket in submitted = ticket }
+        queue.pageDidBecomeReady()
+        try require(error?.contains("Mermaid") == true, "the export failure did not reach the native bridge")
+        queue.receive(submitted!, diagramError: error)
+        do {
+            _ = try await queue.prepareForExport()
+            throw PreviewCheckFailure(message: "native export accepted a chart rendering error")
+        } catch let failure as PreviewRenderQueue.Failure {
+            try require(failure.message == error, "export reported a different error")
+        }
+        try await page.render([chart("Recovered"), shared, chart("Survivor")].joined(separator: "\n\n"), revision: 3)
+        let recovered = try await page.js("""
+            const cards = [...document.querySelectorAll('.diagram-card')];
+            return cards[0].querySelector('.diagram-canvas > svg')?.textContent.includes('Recovered')
+              && cards[2].querySelector('.diagram-canvas > svg') === thirdDiagram
+              && mermarkIsRenderedRevision(3, '')
+              && mermarkExportHTML().includes('Recovered');
+            """) as? Bool
+        try require(recovered == true, "fixing the syntax did not restore preview and export")
+    }
+    @MainActor static func testDiagramThemeAndActions() async throws {
+        let page = PreviewPage()
+        defer { page.close() }
+        try await page.load(trackTheme: true)
+        try await page.render(chart("Actions"))
+        let prior = page.count("previewRendered")
+        _ = try await page.js("""
+            window.lightSVG = document.querySelector('.diagram-canvas > svg');
+            mermarkExpectRevision(2, '');
+            Object.defineProperty(testTheme, 'matches', {value: !testTheme.matches});
+            testTheme.dispatchEvent(new Event('change'));
+            mermarkRender({markdown, revision: 2});
+            """, arguments: ["markdown": chart("Actions")])
+        try await page.waitFor("diagram refreshed for theme") { page.count("previewRendered") > prior }
+        let refreshed = try await page.js("""
+            const card = document.querySelector('.diagram-card');
+            const svg = card.querySelector('.diagram-canvas > svg');
+            for (const label of ['复制 SVG', '导出 SVG', '放大查看']) {
+              const button = [...card.querySelectorAll('button')].find(b => b.textContent === label || b.title === label);
+              if (!button || button.disabled) throw new Error('Unavailable diagram action');
+              button.click();
+            }
+            return svg.id !== lightSVG.id && mermarkIsRenderedRevision(2, '');
+            """) as? Bool
+        try require(refreshed == true, "theme change did not refresh SVG")
+        try await page.waitFor("SVG actions") {
+            page.count("copyText") > 0 && page.count("saveSVG") > 0
+        }
+        for action in ["copyText", "saveSVG"] {
+            let text = page.messages.last { $0["action"] as? String == action }?["text"] as? String
+            try require(text?.contains("<svg") == true && text?.contains("Actions") == true,
+                        "SVG action returned stale or missing markup")
+        }
+        // The bundled preview shows a dialog. The native-overlay variant
+        // instead sends the same SVG to its Swift viewer.
+        let dialog = try await page.js("return !!document.querySelector('dialog[open]')") as? Bool
+        if dialog != true {
+            try await page.waitFor("diagram overlay request") { page.count("openDiagram") > 0 }
+        }
+        let pdf = try await page.web.pdf(configuration: WKPDFConfiguration())
+        try require(PDFDocument(data: pdf)?.pageCount ?? 0 > 0, "a valid diagram prevented PDF generation")
     }
 }
