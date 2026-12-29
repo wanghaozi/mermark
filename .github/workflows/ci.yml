@@ -3,7 +3,29 @@ name: CI
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - 'README.md'
+      - 'CHANGELOG.md'
+      - 'PRODUCT_DESIGN.md'
+      - 'THIRD_PARTY_NOTICES.md'
+      - 'LICENSE'
+      - 'docs/**'
+      - 'plan/**'
+      - '.github/ISSUE_TEMPLATE/**'
   pull_request:
+    paths-ignore:
+      - 'README.md'
+      - 'CHANGELOG.md'
+      - 'PRODUCT_DESIGN.md'
+      - 'THIRD_PARTY_NOTICES.md'
+      - 'LICENSE'
+      - 'docs/**'
+      - 'plan/**'
+      - '.github/ISSUE_TEMPLATE/**'
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   check:
