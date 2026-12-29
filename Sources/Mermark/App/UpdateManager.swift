@@ -82,7 +82,7 @@ final class UpdateManager: ObservableObject {
         defaults: UserDefaults = .standard,
         architecture: AppArchitecture = .current,
         currentVersionProvider: @escaping () -> String = {
-            Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.3.1"
+            Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.3.2"
         },
         currentBuildProvider: @escaping () -> String = {
             Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? ""

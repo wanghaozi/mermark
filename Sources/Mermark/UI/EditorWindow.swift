@@ -78,6 +78,7 @@ struct EditorWindow: View {
                     EditorSidebarView(
                         analysis: model.analysis,
                         theme: activeTheme,
+                        sidebarFontSize: fontManager.sidebarFontSize,
                         fileName: fileName,
                         fileURL: fileURL,
                         onNavigate: requestHeadingNavigation(to:)
@@ -266,9 +267,14 @@ private struct EditorSidebarView: View {
     @State private var selectedHeadingID: String?
 
     let theme: AppTheme
+    let sidebarFontSize: Double
     let fileName: String
     let fileURL: URL?
     let onNavigate: (OutlineItem) -> Void
+
+    private var baseFontSize: CGFloat {
+        CGFloat(sidebarFontSize)
+    }
 
     private var outline: [OutlineItem] {
         analysis.snapshot.headings
@@ -295,12 +301,12 @@ private struct EditorSidebarView: View {
                     VStack(spacing: 10) {
                         Spacer()
                         Image(systemName: "list.bullet.indent")
-                            .font(.title)
+                            .font(.system(size: baseFontSize + 11))
                             .foregroundStyle(.tertiary)
                         Text("没有标题")
-                            .font(.headline)
+                            .font(.system(size: baseFontSize + 1, weight: .semibold))
                         Text("使用 # 到 ###### 创建文档大纲")
-                            .font(.caption)
+                            .font(.system(size: max(10, baseFontSize - 2)))
                             .foregroundStyle(.secondary)
                             .multilineTextAlignment(.center)
                         Spacer()
@@ -313,6 +319,7 @@ private struct EditorSidebarView: View {
                                 OutlineRowView(
                                     item: item,
                                     isSelected: selectedHeadingID == item.id,
+                                    fontSize: baseFontSize,
                                     titleColor: outlineTitleColor,
                                     accentColor: theme.accent.color
                                 ) {
@@ -333,25 +340,28 @@ private struct EditorSidebarView: View {
             } else {
                 VStack(alignment: .leading, spacing: 12) {
                     Label(fileName, systemImage: "doc.text")
-                        .font(.headline)
+                        .font(.system(size: baseFontSize + 1, weight: .semibold))
                         .lineLimit(1)
                     if let fileURL {
                         Text(fileURL.path)
-                            .font(.caption)
+                            .font(.system(size: max(10, baseFontSize - 2)))
                             .foregroundStyle(.secondary)
                             .textSelection(.enabled)
                     } else {
                         Text("保存后即可解析相对图片和文档链接。")
-                            .font(.caption)
+                            .font(.system(size: max(10, baseFontSize - 2)))
                             .foregroundStyle(.secondary)
                     }
 
                     Divider()
 
-                    LabeledContent("编码", value: "UTF-8 · LF")
-                    LabeledContent("字符", value: "\(analysis.snapshot.characterCount)")
-                    LabeledContent("词数", value: "\(analysis.snapshot.wordCount)")
-                    LabeledContent("标题", value: "\(outline.count)")
+                    Group {
+                        LabeledContent("编码", value: "UTF-8 · LF")
+                        LabeledContent("字符", value: "\(analysis.snapshot.characterCount)")
+                        LabeledContent("词数", value: "\(analysis.snapshot.wordCount)")
+                        LabeledContent("标题", value: "\(outline.count)")
+                    }
+                    .font(.system(size: baseFontSize))
                     Spacer()
                 }
                 .padding(14)
@@ -365,6 +375,7 @@ private struct EditorSidebarView: View {
 private struct OutlineRowView: View {
     let item: OutlineItem
     let isSelected: Bool
+    let fontSize: CGFloat
     let titleColor: Color
     let accentColor: Color
     let action: () -> Void
@@ -382,7 +393,7 @@ private struct OutlineRowView: View {
                     .frame(width: 3)
 
                 Text(item.title)
-                    .font(.system(size: 13, weight: titleWeight))
+                    .font(.system(size: fontSize, weight: titleWeight))
                     .foregroundStyle(titleColor)
                     .lineLimit(1)
 
@@ -391,7 +402,7 @@ private struct OutlineRowView: View {
             .padding(.vertical, 5)
             .padding(.leading, indentation)
             .padding(.trailing, 8)
-            .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: max(26, fontSize + 17), alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: 5)
                     .fill(

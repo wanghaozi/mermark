@@ -38,12 +38,13 @@ struct SettingsView: View {
 
             Section("字体") {
                 HStack {
-                    Text("字号")
+                    Text("编辑与预览")
+                        .frame(width: 74, alignment: .leading)
                     Slider(value: $fontManager.editorFontSize, in: 8...32, step: 1)
                     Text("\(Int(fontManager.editorFontSize)) pt")
                         .monospacedDigit()
                         .foregroundStyle(.secondary)
-                        .frame(width: 58, alignment: .trailing)
+                        .frame(width: 48, alignment: .trailing)
                 }
                 HStack(spacing: 8) {
                     Button("放大") { fontManager.increaseFontSize() }
@@ -53,6 +54,27 @@ struct SettingsView: View {
                     Button("重置") { fontManager.resetFontSize() }
                         .keyboardShortcut("0", modifiers: .command)
                     Spacer()
+                }
+
+                HStack {
+                    Text("侧边栏")
+                        .frame(width: 74, alignment: .leading)
+                    Slider(value: $fontManager.sidebarFontSize, in: FontManager.sidebarFontSizeRange, step: 1)
+                    Text("\(Int(fontManager.sidebarFontSize)) pt")
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .frame(width: 48, alignment: .trailing)
+                }
+                HStack {
+                    Text("控制大纲列表与文档信息栏的字号。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("恢复默认") {
+                        fontManager.resetSidebarFontSize()
+                    }
+                    .controlSize(.small)
+                    .disabled(abs(fontManager.sidebarFontSize - FontManager.defaultSidebarFontSize) < 0.01)
                 }
             }
 
@@ -104,7 +126,7 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 520, height: 580)
+        .frame(width: 520, height: 640)
         .preferredColorScheme(themeManager.preferredColorScheme)
         .padding()
         .sheet(isPresented: $showingThirdPartyNotices) {

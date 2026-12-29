@@ -6,6 +6,9 @@ import SwiftUI
 final class FontManager: ObservableObject {
     static let shared = FontManager()
 
+    static let defaultSidebarFontSize: Double = 13
+    static let sidebarFontSizeRange: ClosedRange<Double> = 11...20
+
     @Published var editorFontSize: Double {
         didSet {
             UserDefaults.standard.set(editorFontSize, forKey: "editorFontSize")
@@ -13,9 +16,25 @@ final class FontManager: ObservableObject {
         }
     }
 
+    @Published var sidebarFontSize: Double {
+        didSet {
+            let clamped = min(max(sidebarFontSize, Self.sidebarFontSizeRange.lowerBound), Self.sidebarFontSizeRange.upperBound)
+            if clamped != sidebarFontSize {
+                sidebarFontSize = clamped
+                return
+            }
+            UserDefaults.standard.set(sidebarFontSize, forKey: "sidebarFontSize")
+        }
+    }
+
     private init() {
         let stored = UserDefaults.standard.double(forKey: "editorFontSize")
         editorFontSize = stored >= 8 ? stored : 13
+
+        let storedSidebar = UserDefaults.standard.double(forKey: "sidebarFontSize")
+        sidebarFontSize = Self.sidebarFontSizeRange.contains(storedSidebar)
+            ? storedSidebar
+            : Self.defaultSidebarFontSize
     }
 
     func increaseFontSize() {
@@ -28,6 +47,10 @@ final class FontManager: ObservableObject {
 
     func resetFontSize() {
         editorFontSize = 13
+    }
+
+    func resetSidebarFontSize() {
+        sidebarFontSize = Self.defaultSidebarFontSize
     }
 }
 
