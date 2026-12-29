@@ -57,14 +57,14 @@ struct EditorWindow: View {
 
     private var editorInterface: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 0) {
+            HSplitView {
                 if layoutStore.showSidebar {
                     sidebar
-                        .frame(minWidth: 176, idealWidth: 206, maxWidth: 260)
-                    Divider()
+                        .frame(minWidth: 176, idealWidth: 206, maxWidth: 480)
                 }
 
                 content
+                    .layoutPriority(1)
             }
 
             Divider()
@@ -319,6 +319,7 @@ struct EditorWindow: View {
                 .padding(14)
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(.bar)
     }
 
