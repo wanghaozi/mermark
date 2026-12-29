@@ -216,12 +216,7 @@ struct EditorWindow: View {
         Button {
             showThemePopover.toggle()
         } label: {
-            HStack(spacing: 5) {
-                Circle()
-                    .fill(activeTheme.accent.color)
-                    .frame(width: 8, height: 8)
-                Image(systemName: "paintpalette")
-            }
+            Label("皮肤", systemImage: "paintpalette")
         }
         .help("切换皮肤与外观（\(activeTheme.name)）")
         .accessibilityLabel("切换皮肤")
@@ -436,9 +431,8 @@ private struct EditorStatusBar: View {
 
             Button(action: onOpenThemePicker) {
                 HStack(spacing: 5) {
-                    Circle()
-                        .fill(theme.accent.color)
-                        .frame(width: 7, height: 7)
+                    Image(systemName: "paintpalette")
+                        .font(.system(size: 10))
                     Text(theme.name)
                     if theme.isGitHubCompatible {
                         Text("· GitHub 兼容")

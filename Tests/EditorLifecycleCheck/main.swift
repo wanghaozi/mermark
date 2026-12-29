@@ -23,6 +23,7 @@ struct EditorLifecycleCheck {
     @MainActor
     static func main() async {
         _ = NSApplication.shared
+        precondition(MarkdownDocument().text.isEmpty, "new markdown document should start empty")
         let model = Model()
         let analysis = DocumentAnalysis()
         let parent = MarkdownEditorView(

@@ -90,6 +90,7 @@ struct MermarkApp: App {
 
             CommandGroup(replacing: .newItem) {
                 Button("新建文档") {
+                    HomeWindowController.shared.prepareForExplicitNewDocument()
                     NSDocumentController.shared.newDocument(nil)
                 }
                 .keyboardShortcut("n", modifiers: .command)
@@ -135,12 +136,17 @@ private final class MermarkApplicationDelegate: NSObject, NSApplicationDelegate 
         false
     }
 
+    func applicationOpenUntitledFile(_ sender: NSApplication) -> Bool {
+        HomeWindowController.shared.show()
+        return true
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         UpdateManager.shared.onPresentUpdate = { update in
             UpdateWindowController.shared.show(update: update)
         }
 
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+        DispatchQueue.main.async {
             HomeWindowController.shared.showOnLaunchIfNeeded()
         }
 
@@ -155,7 +161,7 @@ private final class MermarkApplicationDelegate: NSObject, NSApplicationDelegate 
         if !flag {
             HomeWindowController.shared.show()
         }
-        return true
+        return false
     }
 }
 

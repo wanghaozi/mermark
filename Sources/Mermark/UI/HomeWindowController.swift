@@ -8,6 +8,12 @@ final class HomeWindowController: NSObject, NSWindowDelegate {
 
     private var homeWindow: NSWindow?
     private var isPresentingLaunchHome = false
+    private var hasExplicitNewDocumentRequest = false
+
+    func prepareForExplicitNewDocument() {
+        hasExplicitNewDocumentRequest = true
+        isPresentingLaunchHome = false
+    }
 
     private override init() {
         super.init()
@@ -29,29 +35,48 @@ final class HomeWindowController: NSObject, NSWindowDelegate {
     }
 
     func showOnLaunchIfNeeded() {
-        guard !hasVisibleDocumentWindow else {
+        guard !hasVisibleFileBackedDocumentWindow else {
             return
         }
 
         isPresentingLaunchHome = true
+        hasExplicitNewDocumentRequest = false
+        dismissLaunchUntitledDocuments()
         show()
         dismissLaunchOpenPanel()
 
-        for delay in [0.3, 0.8, 1.5] {
+        for delay in [0.05, 0.15, 0.35, 0.8, 1.5] {
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
-                self?.dismissLaunchOpenPanel()
+                guard let self else { return }
+                if self.hasVisibleFileBackedDocumentWindow {
+                    self.close()
+                } else if self.isPresentingLaunchHome && !self.hasExplicitNewDocumentRequest {
+                    self.dismissLaunchUntitledDocuments()
+                    self.dismissLaunchOpenPanel()
+                }
             }
         }
 
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
             self?.isPresentingLaunchHome = false
         }
+    }
 
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
-            guard let self, self.hasVisibleDocumentWindow else {
-                return
-            }
-            self.close()
+    private func dismissLaunchUntitledDocuments() {
+        guard isPresentingLaunchHome,
+              !hasExplicitNewDocumentRequest,
+              !hasVisibleFileBackedDocumentWindow else {
+            return
+        }
+
+        var closedUntitled = false
+        for document in NSDocumentController.shared.documents where isAutoUntitledDocument(document) {
+            document.close()
+            closedUntitled = true
+        }
+
+        if closedUntitled {
+            homeWindow?.makeKeyAndOrderFront(nil)
         }
     }
 
@@ -96,10 +121,26 @@ final class HomeWindowController: NSObject, NSWindowDelegate {
         window.contentViewController = nil
     }
 
-    private var hasVisibleDocumentWindow: Bool {
+    private var hasVisibleFileBackedDocumentWindow: Bool {
         NSApp.windows.contains { window in
-            window.isVisible && window !== homeWindow && isDocumentWindow(window)
+            window.isVisible && window !== homeWindow && isFileBackedDocumentWindow(window)
         }
+    }
+
+    private func isFileBackedDocumentWindow(_ window: NSWindow) -> Bool {
+        if window.representedURL != nil {
+            return true
+        }
+
+        guard let document = window.windowController?.document as? NSDocument else {
+            return false
+        }
+
+        return document.fileURL != nil
+    }
+
+    private func isAutoUntitledDocument(_ document: NSDocument) -> Bool {
+        document.fileURL == nil && !document.isDocumentEdited
     }
 
     private func isDocumentWindow(_ window: NSWindow) -> Bool {
@@ -138,11 +179,23 @@ final class HomeWindowController: NSObject, NSWindowDelegate {
 
     @objc private func handleWindowDidBecomeKey(_ notification: Notification) {
         guard let window = notification.object as? NSWindow,
-              window !== homeWindow,
-              isDocumentWindow(window) else {
+              window !== homeWindow else {
             return
         }
 
-        close()
+        if isPresentingLaunchHome && !hasExplicitNewDocumentRequest {
+            if isFileBackedDocumentWindow(window) {
+                close()
+            } else if let document = window.windowController?.document as? NSDocument,
+                      isAutoUntitledDocument(document) {
+                document.close()
+                homeWindow?.makeKeyAndOrderFront(nil)
+            }
+            return
+        }
+
+        if isDocumentWindow(window) {
+            close()
+        }
     }
 }
