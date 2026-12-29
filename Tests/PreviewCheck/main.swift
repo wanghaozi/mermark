@@ -94,6 +94,7 @@ struct PreviewCheck {
             try await testLateRender()
             try await testUndoBeforeDebounce()
             try await testIncrementalBody()
+            try await testHighlightAndDelegatedCopy()
             print("Preview checks passed.")
         } catch {
             FileHandle.standardError.write(Data("Preview check failed: \(error.localizedDescription)\n".utf8))
@@ -288,6 +289,9 @@ struct PreviewCheck {
         reload.receive(current)
         let afterReload = try await reload.prepareForExport()
         try require(afterReload == current, "new page did not acknowledge its render")
+        reload.invalidate()
+        try require(reload.latest == nil && !reload.isReady && reload.completed == nil,
+                    "invalidate must clear queued preview state")
     }
 
     @MainActor static func testIncrementalBody() async throws {
@@ -336,6 +340,67 @@ struct PreviewCheck {
         try await Task.sleep(for: .milliseconds(250))
         let matched = try await page.js("return !!document.querySelector('#markdown-body mark.mermark-find-match')") as? Bool
         try require(matched == true, "find missed changed preview text")
+
+        let longPrefix = String(repeating: "长段落内容用于验证超过一百二十八字符的块签名复用机制。", count: 8)
+        try await page.render(longPrefix + "\n\nTail A", revision: 4)
+        _ = try await page.js("window.savedLongParagraph = document.querySelector('#markdown-body p');")
+        try await page.render(longPrefix + "\n\nTail B", revision: 5)
+        let longReused = try await page.js("""
+            const paragraphs = document.querySelectorAll('#markdown-body p');
+            return paragraphs[0] === savedLongParagraph && paragraphs[1]?.textContent === 'Tail B';
+            """) as? Bool
+        try require(longReused == true, "an unchanged long paragraph was rebuilt")
+        try await page.render(longPrefix + "!\n\nTail B", revision: 6)
+        let longReplaced = try await page.js("""
+            const paragraphs = document.querySelectorAll('#markdown-body p');
+            return paragraphs[0] !== savedLongParagraph && paragraphs[0]?.textContent.endsWith('!');
+            """) as? Bool
+        try require(longReplaced == true, "a modified long paragraph was not replaced")
+    }
+
+    @MainActor static func testHighlightAndDelegatedCopy() async throws {
+        let page = PreviewPage()
+        defer { page.close() }
+        try await page.load()
+        _ = try await page.js("""
+            window.highlightAutoCalls = 0;
+            const originalAuto = hljs.highlightAuto.bind(hljs);
+            hljs.highlightAuto = (...args) => { window.highlightAutoCalls += 1; return originalAuto(...args); };
+            """)
+        let sample = """
+        ```
+        plain unlabeled snippet
+        ```
+
+        ```mermaid
+        flowchart LR
+            A[One] --> B[Two]
+        ```
+
+        ```js
+        const answer = 42;
+        ```
+        """
+        try await page.render(sample)
+        let highlightResult = try await page.js("""
+            return {
+              autoCalls: window.highlightAutoCalls,
+              hasJSHighlight: !!document.querySelector('pre.code-block code.language-js .hljs-keyword, pre.code-block code.language-js .hljs-number')
+            };
+            """) as? [String: Any]
+        try require((highlightResult?["autoCalls"] as? NSNumber)?.intValue == 0,
+                    "unlabeled or mermaid fences must not call hljs.highlightAuto")
+        try require(highlightResult?["hasJSHighlight"] as? Bool == true,
+                    "explicit js fence should still be syntax highlighted")
+
+        let beforeCopy = page.count("copyText")
+        _ = try await page.js("""
+            const buttons = document.querySelectorAll('pre.code-block button.code-copy-button');
+            buttons[0]?.click();
+            """)
+        try await page.waitFor("delegated code copy") { page.count("copyText") > beforeCopy }
+        let copied = page.messages.last { $0["action"] as? String == "copyText" }?["text"] as? String
+        try require(copied == "plain unlabeled snippet\n", "delegated copy returned \(String(describing: copied))")
     }
     static func chart(_ label: String) -> String {
         "~~~mermaid\nflowchart LR\nA[\(label)] --> B[End]\n~~~"

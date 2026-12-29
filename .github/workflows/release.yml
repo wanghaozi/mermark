@@ -1,0 +1,87 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to build and publish (e.g. v0.3.0)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Resolve release version
+        id: meta
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          TAG_NAME="${INPUT_TAG:-${GITHUB_REF_NAME}}"
+          VERSION="${TAG_NAME#v}"
+          echo "TAG_NAME=${TAG_NAME}" >> "$GITHUB_ENV"
+          echo "VERSION=${VERSION}" >> "$GITHUB_ENV"
+          echo "Publishing ${TAG_NAME} (version ${VERSION})"
+
+      - name: Run checks and package apps
+        env:
+          MERMARK_EXPECT_VERSION: ${{ env.VERSION }}
+        run: ./scripts/check.sh
+
+      - name: Generate release notes
+        run: |
+          NOTES_FILE="build/RELEASE_NOTES.md"
+          mkdir -p build
+          CHANGELOG_SECTION="$(./scripts/extract-changelog.sh "${VERSION}")"
+          {
+            if [[ -n "${CHANGELOG_SECTION}" ]]; then
+              printf '%s\n' "${CHANGELOG_SECTION}"
+            else
+              echo "### 更新说明"
+              echo ""
+              echo "本次发布版本为 ${TAG_NAME}，详细改动请查看仓库提交记录。"
+            fi
+            cat <<'EOF'
+
+## 下载与安装说明
+
+请根据你的 Mac 芯片架构选择对应的压缩包：
+
+- **Apple Silicon（M1/M2/M3/M4）**：`Mermark-<version>-macos-arm64.zip`
+- **Intel Mac**：`Mermark-<version>-macos-x86_64.zip`
+- **通用版（兼容两种芯片）**：`Mermark-<version>-macos-universal.zip`
+
+校验值见 `SHA256SUMS.txt`。
+
+> 当前版本使用 **ad-hoc 签名**。首次打开时若系统提示“无法验证开发者”或“已损坏”，请将 `Mermark.app` 拖入 `/Applications` 后在终端执行：
+>
+> ```bash
+> xattr -dr com.apple.quarantine /Applications/Mermark.app
+> ```
+>
+> 或前往「系统设置 → 隐私与安全性」点击「仍要打开」。
+EOF
+          } | sed "s/<version>/${VERSION}/g" > "${NOTES_FILE}"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.TAG_NAME }}
+          name: Mermark ${{ env.TAG_NAME }}
+          body_path: build/RELEASE_NOTES.md
+          files: |
+            build/Mermark-${{ env.VERSION }}-macos-arm64.zip
+            build/Mermark-${{ env.VERSION }}-macos-x86_64.zip
+            build/Mermark-${{ env.VERSION }}-macos-universal.zip
+            build/SHA256SUMS.txt

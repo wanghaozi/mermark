@@ -77,6 +77,19 @@ final class WindowLayoutStore: ObservableObject {
         }
     }
 
+    func selectSidebarSection(_ section: SidebarSection) {
+        guard showSidebar else { return }
+        sidebarSection = section
+    }
+
+    func cycleViewMode() {
+        switch viewMode {
+        case .split: viewMode = .preview
+        case .preview: viewMode = .editor
+        case .editor: viewMode = .split
+        }
+    }
+
     func applyLastLayoutToWindow(_ window: NSWindow) {
         guard !restoredWindows.contains(window) else { return }
         restoredWindows.add(window)

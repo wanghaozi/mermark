@@ -3,32 +3,32 @@ import SwiftUI
 
 struct HomeView: View {
     @EnvironmentObject private var recentDocuments: RecentDocumentsStore
+    @EnvironmentObject private var themeManager: ThemeManager
 
     @State private var selectedFolderURL: URL?
     @State private var folderFiles: [URL] = []
     @State private var errorMessage: String?
 
     var body: some View {
-        GeometryReader { _ in
-            ScrollView {
-                VStack(alignment: .leading, spacing: 30) {
-                    header
-                    actionCards
+        ScrollView {
+            VStack(alignment: .leading, spacing: 24) {
+                header
+                actionCards
 
-                    if let selectedFolderURL {
-                        folderSection(for: selectedFolderURL)
-                    }
-
-                    recentSection
+                if let selectedFolderURL {
+                    folderSection(for: selectedFolderURL)
                 }
-                .frame(maxWidth: 820)
-                .frame(maxWidth: .infinity, alignment: .center)
-                .padding(.horizontal, 48)
-                .padding(.vertical, 42)
+
+                recentSection
             }
-            .scrollIndicators(.automatic)
+            .frame(maxWidth: 720)
+            .frame(maxWidth: .infinity, alignment: .center)
+            .padding(.horizontal, 32)
+            .padding(.vertical, 30)
         }
-        .background(background)
+        .scrollIndicators(.automatic)
+        .background(themeManager.activeTheme.canvas.color)
+        .preferredColorScheme(themeManager.preferredColorScheme)
         .navigationTitle("Mermark")
         .alert("无法打开文件", isPresented: errorIsPresented) {
             Button("好", role: .cancel) { errorMessage = nil }
@@ -40,79 +40,22 @@ struct HomeView: View {
         }
     }
 
-    private var background: some View {
-        ZStack {
-            Color(nsColor: .windowBackgroundColor)
-
-            LinearGradient(
-                colors: [
-                    Color.accentColor.opacity(0.10),
-                    Color.clear,
-                    Color.purple.opacity(0.04)
-                ],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-        }
-        .ignoresSafeArea()
-    }
-
     private var header: some View {
-        HStack(alignment: .center, spacing: 18) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: [.accentColor, .blue.opacity(0.72)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
-
-                Image(systemName: "doc.richtext.fill")
-                    .font(.system(size: 28, weight: .medium))
-                    .foregroundStyle(.white)
-            }
-            .frame(width: 62, height: 62)
-            .shadow(color: .accentColor.opacity(0.22), radius: 12, y: 6)
-
-            VStack(alignment: .leading, spacing: 5) {
-                Text("Mermark")
-                    .font(.system(size: 32, weight: .bold, design: .rounded))
-
-                Text("写 Markdown，也看到接近 GitHub 的结果")
-                    .font(.title3)
-                    .foregroundStyle(.secondary)
-            }
-
-            Spacer(minLength: 0)
-        }
+        Label("Mermark", systemImage: "doc.text")
+            .font(.system(size: 25, weight: .medium))
     }
 
     private var actionCards: some View {
-        HStack(spacing: 14) {
-            Button(action: chooseFolder) {
-                ActionCardLabel(
-                    icon: "folder.fill",
-                    title: "打开文件夹",
-                    subtitle: "浏览一个项目中的 Markdown 文件",
-                    showsArrow: true,
-                    isProminent: true
-                )
-            }
-            .buttonStyle(HomeActionButtonStyle(isProminent: true))
-
+        HStack(spacing: 12) {
             Button(action: chooseFile) {
-                ActionCardLabel(
-                    icon: "doc.text",
-                    title: "打开文件",
-                    subtitle: "直接打开一个 Markdown 文档",
-                    showsArrow: false,
-                    isProminent: false
-                )
+                Label("打开文件", systemImage: "doc.text")
             }
-            .buttonStyle(HomeActionButtonStyle(isProminent: false))
+            Button(action: chooseFolder) {
+                Label("打开文件夹", systemImage: "folder")
+            }
         }
+        .buttonStyle(.bordered)
+        .controlSize(.large)
     }
 
     private var recentSection: some View {
@@ -120,10 +63,7 @@ struct HomeView: View {
             HStack(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("最近打开")
-                        .font(.title2.weight(.semibold))
-                    Text("继续编辑你最近使用的文档")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                        .font(.headline)
                 }
 
                 Spacer()
@@ -150,9 +90,9 @@ struct HomeView: View {
                         }
                     }
                 }
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 .overlay {
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
                         .strokeBorder(Color.primary.opacity(0.08))
                 }
             }
@@ -174,9 +114,9 @@ struct HomeView: View {
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 30)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .strokeBorder(Color.primary.opacity(0.08))
         }
     }
@@ -309,9 +249,9 @@ struct HomeView: View {
             }
         }
         .padding(17)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .strokeBorder(Color.orange.opacity(0.18))
         }
     }
@@ -325,6 +265,7 @@ struct HomeView: View {
 
     private func chooseFolder() {
         let panel = NSOpenPanel()
+        panel.identifier = HomeWindowController.openPanelIdentifier
         panel.title = "打开文件夹"
         panel.prompt = "选择文件夹"
         panel.canChooseFiles = false
@@ -343,6 +284,7 @@ struct HomeView: View {
 
     private func chooseFile() {
         let panel = NSOpenPanel()
+        panel.identifier = HomeWindowController.openPanelIdentifier
         panel.title = "打开 Markdown 文件"
         panel.prompt = "打开"
         panel.canChooseFiles = true
@@ -373,11 +315,15 @@ struct HomeView: View {
         }
     }
 
-    private func relativeDate(for date: Date) -> String {
+    private static let relativeDateFormatter: RelativeDateTimeFormatter = {
         let formatter = RelativeDateTimeFormatter()
         formatter.locale = Locale(identifier: "zh_CN")
         formatter.unitsStyle = .short
-        return formatter.localizedString(for: date, relativeTo: Date())
+        return formatter
+    }()
+
+    private func relativeDate(for date: Date) -> String {
+        Self.relativeDateFormatter.localizedString(for: date, relativeTo: Date())
     }
 
     private func relativePath(of fileURL: URL, from folderURL: URL) -> String {
@@ -405,78 +351,5 @@ struct HomeView: View {
             if result.count == 40 { break }
         }
         return result.sorted { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
-    }
-}
-
-private struct ActionCardLabel: View {
-    let icon: String
-    let title: String
-    let subtitle: String
-    let showsArrow: Bool
-    let isProminent: Bool
-
-    var body: some View {
-        HStack(spacing: 13) {
-            Image(systemName: icon)
-                .font(.system(size: 19, weight: .semibold))
-                .foregroundStyle(isProminent ? Color.white : Color.accentColor)
-                .frame(width: 37, height: 37)
-                .background(
-                    (isProminent ? Color.white : Color.accentColor).opacity(0.14),
-                    in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-                )
-
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title)
-                    .font(.headline)
-                    .foregroundStyle(isProminent ? Color.white : Color.primary)
-                Text(subtitle)
-                    .font(.caption)
-                    .foregroundStyle(isProminent ? Color.white.opacity(0.76) : Color.secondary)
-                    .lineLimit(1)
-            }
-
-            Spacer(minLength: 8)
-
-            if showsArrow {
-                Image(systemName: "arrow.up.right")
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(
-                        isProminent ? Color.white.opacity(0.8) : Color.secondary.opacity(0.55)
-                    )
-            }
-        }
-    }
-}
-
-private struct HomeActionButtonStyle: ButtonStyle {
-    let isProminent: Bool
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .padding(.horizontal, 17)
-            .frame(maxWidth: .infinity, minHeight: 84, alignment: .leading)
-            .background {
-                if isProminent {
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(Color.accentColor)
-                } else {
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(.regularMaterial)
-                }
-            }
-            .overlay {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(
-                        isProminent ? Color.white.opacity(0.12) : Color.primary.opacity(0.08)
-                    )
-            }
-            .shadow(
-                color: isProminent ? Color.accentColor.opacity(0.20) : Color.black.opacity(0.04),
-                radius: isProminent ? 12 : 6,
-                y: isProminent ? 6 : 2
-            )
-            .scaleEffect(configuration.isPressed ? 0.985 : 1)
-            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
     }
 }

@@ -115,4 +115,20 @@ git status --short
 
 ## 分发说明
 
-`build-app.sh` 默认执行 ad-hoc 签名。正式分发需要额外完成 Developer ID 签名、公证、更新第三方许可证声明，并在干净的 macOS 环境中验证安装与首次启动。
+`build-app.sh` 默认执行 ad-hoc 签名并生成 `arm64`、`x86_64`、`universal` 三个 `.zip` 包以及 `SHA256SUMS.txt`。可通过环境变量 `MERMARK_EXPECT_VERSION` 校验 `App/Info.plist` 中的版本号与发布 Tag 是否一致。
+
+单人通过 GitHub 发版的标准流程：
+
+1. 更新 `CHANGELOG.md`，将改动整理到 `## [X.Y.Z] - YYYY-MM-DD`。
+2. 更新 `App/Info.plist` 中的 `CFBundleShortVersionString`（如 `0.3.0`）和 `CFBundleVersion`（递增整数）。
+3. 本地运行 `./scripts/check.sh` 确认所有检查、构建与签名验证通过。
+4. 提交变更并推送 Tag：
+
+   ```bash
+   git tag vX.Y.Z
+   git push origin main vX.Y.Z
+   ```
+
+5. `.github/workflows/release.yml` 会自动运行校验、打包三架构应用、从 `CHANGELOG.md` 提取更新说明并附带 Gatekeeper 提示，随后发布 GitHub Release 并上传压缩包与 `SHA256SUMS.txt`。
+
+若未来配置 Apple Developer ID 证书与公证，可在 `release.yml` 中接入证书导入、`codesign` hardened runtime 与 `notarytool` 流程。

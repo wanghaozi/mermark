@@ -14,6 +14,8 @@
   const nativeBridge = window.webkit?.messageHandlers?.mermark;
   const media = window.matchMedia('(prefers-color-scheme: dark)');
   let currentPayload = { markdown: '', baseDirectory: '' };
+  let currentTheme = null;
+  let themeMermaidTimer = null;
   let diagramSequence = 0;
   let diagramRecords = [];
   let diagramTimer = null;
@@ -42,19 +44,7 @@
 
   const maxFindResults = 5000;
 
-  const diagramIcons = {
-    expand: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.75 6V2.75H6M10 2.75h3.25V6M13.25 10v3.25H10M6 13.25H2.75V10"/></svg>',
-    zoomIn: '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="6.75" cy="6.75" r="4.25"/><path d="M10 10l3.5 3.5M6.75 4.75v4M4.75 6.75h4"/></svg>',
-    zoomOut: '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="6.75" cy="6.75" r="4.25"/><path d="M10 10l3.5 3.5M4.75 6.75h4"/></svg>',
-    reset: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.1 5.2A5.25 5.25 0 1 1 2.75 9M3.1 5.2V1.9M3.1 5.2H6.4"/></svg>',
-    close: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3l10 10M13 3L3 13"/></svg>',
-    copy: '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="5.25" y="5.25" width="7.5" height="8" rx="1.25"/><path d="M10.75 5.25V3.5A1.25 1.25 0 0 0 9.5 2.25h-5A1.25 1.25 0 0 0 3.25 3.5v6A1.25 1.25 0 0 0 4.5 10.75h.75"/></svg>',
-    check: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3.25 8.25 3 3 6.5-6.5"/></svg>'
-  };
-
-  function post(action, payload = {}) {
-    nativeBridge?.postMessage({ action, ...payload });
-  }
+  const { diagramIcons, clamp, post, makeIconButton, makeGridButton, readSVGSize, attachDiagramNavigation, showDiagram } = window.mermarkDiagrams;
 
   function documentScrollElement() {
     return document.scrollingElement || document.documentElement;
@@ -509,12 +499,11 @@
       linkify: true,
       typographer: false,
       highlight(code, language) {
-        if (!window.hljs) return '';
+        if (!window.hljs || !language) return '';
+        const normalized = language.trim().toLowerCase();
+        if (!normalized || normalized === 'mermaid' || !hljs.getLanguage(normalized)) return '';
         try {
-          if (language && hljs.getLanguage(language)) {
-            return hljs.highlight(code, { language, ignoreIllegals: true }).value;
-          }
-          return hljs.highlightAuto(code).value;
+          return hljs.highlight(code, { language: normalized, ignoreIllegals: true }).value;
         } catch (_) {
           return '';
         }
@@ -549,6 +538,15 @@
 
     if (window.markdownitFootnote) md.use(window.markdownitFootnote);
     md.use(taskListPlugin);
+    // Allow explicit line breaks without enabling raw HTML in Markdown.
+    md.inline.ruler.before('html_inline', 'mermark_break', (state, silent) => {
+      if (state.src.charCodeAt(state.pos) !== 60) return false;
+      const match = /^<br\s*\/?>/i.exec(state.src.slice(state.pos, state.posMax));
+      if (!match) return false;
+      if (!silent) state.push('hardbreak', 'br', 0);
+      state.pos += match[0].length;
+      return true;
+    });
 
     const originalHeadingOpen = md.renderer.rules.heading_open
       || ((tokens, index, options, env, self) => self.renderToken(tokens, index, options));
@@ -602,6 +600,19 @@
     });
   }
 
+  function wrapTables(root) {
+    for (const table of root.querySelectorAll('table')) {
+      const frame = document.createElement('div');
+      frame.className = 'table-scroll';
+      frame.setAttribute('role', 'region');
+      frame.setAttribute('aria-label', '表格');
+      frame.tabIndex = 0;
+      Object.assign(frame.dataset, table.dataset);
+      table.replaceWith(frame);
+      frame.append(table);
+    }
+  }
+
   function normalizeMermaidError(error) {
     const text = error?.str || error?.message || String(error || 'Unknown Mermaid error');
     return text
@@ -610,46 +621,34 @@
       .trim();
   }
 
-  function clamp(value, minimum, maximum) {
-    return Math.min(Math.max(value, minimum), maximum);
-  }
+  const codeCopyTimers = new WeakMap();
 
-  function makeIconButton(label, icon) {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = 'diagram-icon-button';
-    button.setAttribute('aria-label', label);
-    button.title = label;
-    button.innerHTML = diagramIcons[icon];
-    return button;
-  }
-
-  function makeCodeCopyButton(code) {
-    const source = code.textContent || '';
+  function makeCodeCopyButton() {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'code-copy-button';
     button.setAttribute('aria-label', '复制代码');
     button.title = '复制代码';
     button.innerHTML = diagramIcons.copy;
-
-    let resetTimer;
-    button.addEventListener('click', () => {
-      post('copyText', { text: source });
-      button.classList.add('is-copied');
-      button.setAttribute('aria-label', '已复制代码');
-      button.title = '已复制代码';
-      button.innerHTML = diagramIcons.check;
-      clearTimeout(resetTimer);
-      resetTimer = setTimeout(() => {
-        button.classList.remove('is-copied');
-        button.setAttribute('aria-label', '复制代码');
-        button.title = '复制代码';
-        button.innerHTML = diagramIcons.copy;
-      }, 1400);
-    });
-
     return button;
+  }
+
+  function handleCodeCopyClick(button) {
+    const code = button.closest('pre.code-block')?.querySelector(':scope > code');
+    const source = code?.textContent || '';
+    post('copyText', { text: source });
+    button.classList.add('is-copied');
+    button.setAttribute('aria-label', '已复制代码');
+    button.title = '已复制代码';
+    button.innerHTML = diagramIcons.check;
+    clearTimeout(codeCopyTimers.get(button));
+    codeCopyTimers.set(button, setTimeout(() => {
+      button.classList.remove('is-copied');
+      button.setAttribute('aria-label', '复制代码');
+      button.title = '复制代码';
+      button.innerHTML = diagramIcons.copy;
+      codeCopyTimers.delete(button);
+    }, 1400));
   }
 
   function addCodeCopyButtons() {
@@ -659,271 +658,8 @@
       if (!code) return;
 
       pre.classList.add('code-block');
-      pre.append(makeCodeCopyButton(code));
+      pre.append(makeCodeCopyButton());
     });
-  }
-
-  function readSVGSize(svg) {
-    const viewBox = svg.viewBox?.baseVal;
-    if (viewBox?.width > 0 && viewBox?.height > 0) {
-      return { width: viewBox.width, height: viewBox.height };
-    }
-
-    const width = Number.parseFloat(svg.getAttribute('width')) || 800;
-    const height = Number.parseFloat(svg.getAttribute('height')) || 480;
-    return { width, height };
-  }
-
-  function attachDiagramNavigation(stage, svg, options = {}) {
-    const { fullscreen = false } = options;
-    const size = readSVGSize(svg);
-    const state = {
-      x: 0,
-      y: 0,
-      scale: 1,
-      fitScale: 1,
-      touched: false,
-      dragging: false,
-      lastX: 0,
-      lastY: 0
-    };
-
-    stage.classList.add('diagram-viewport');
-    stage.setAttribute('role', 'group');
-    stage.setAttribute('aria-label', stage.getAttribute('aria-label') || '可缩放 Mermaid 图表');
-    stage.tabIndex = 0;
-
-    const canvas = document.createElement('div');
-    canvas.className = 'diagram-canvas';
-    svg.removeAttribute('width');
-    svg.removeAttribute('height');
-    svg.style.width = `${size.width}px`;
-    svg.style.height = `${size.height}px`;
-    svg.style.maxWidth = 'none';
-    canvas.append(svg);
-
-    const navigation = document.createElement('div');
-    navigation.className = 'diagram-navigation';
-    navigation.setAttribute('aria-label', '图表缩放控件');
-
-    const zoomOutButton = makeIconButton('缩小图表', 'zoomOut');
-    const zoomLabel = document.createElement('output');
-    zoomLabel.className = 'diagram-zoom-label';
-    zoomLabel.setAttribute('aria-live', 'polite');
-    const zoomInButton = makeIconButton('放大图表', 'zoomIn');
-    const resetButton = makeIconButton('重置视图', 'reset');
-    navigation.append(zoomOutButton, zoomLabel, zoomInButton, resetButton);
-
-    const hint = document.createElement('div');
-    hint.className = 'diagram-interaction-hint';
-    hint.textContent = '滚轮缩放 · 拖拽移动';
-
-    stage.replaceChildren(canvas, hint, navigation);
-
-    const update = () => {
-      canvas.style.transform = `translate(${state.x}px, ${state.y}px) scale(${state.scale})`;
-      zoomLabel.value = `${Math.round(state.scale * 100)}%`;
-      zoomLabel.textContent = zoomLabel.value;
-    };
-
-    const fitView = () => {
-      const bounds = stage.getBoundingClientRect();
-      if (bounds.width <= 0 || bounds.height <= 0) return;
-      const padding = fullscreen ? 48 : 24;
-      const availableWidth = Math.max(bounds.width - padding * 2, 1);
-      const availableHeight = Math.max(bounds.height - padding * 2, 1);
-      state.fitScale = Math.min(availableWidth / size.width, availableHeight / size.height, 1);
-      state.scale = state.fitScale;
-      state.x = (bounds.width - size.width * state.scale) / 2;
-      state.y = (bounds.height - size.height * state.scale) / 2;
-      state.touched = false;
-      update();
-    };
-
-    const zoomAt = (nextScale, clientX, clientY) => {
-      const bounds = stage.getBoundingClientRect();
-      const minimum = Math.max(state.fitScale * 0.25, 0.05);
-      const maximum = Math.max(state.fitScale * 12, 4);
-      const scale = clamp(nextScale, minimum, maximum);
-      const pointX = clientX - bounds.left;
-      const pointY = clientY - bounds.top;
-      const diagramX = (pointX - state.x) / state.scale;
-      const diagramY = (pointY - state.y) / state.scale;
-      state.x = pointX - diagramX * scale;
-      state.y = pointY - diagramY * scale;
-      state.scale = scale;
-      state.touched = true;
-      update();
-    };
-
-    const zoomFromCenter = factor => {
-      const bounds = stage.getBoundingClientRect();
-      zoomAt(state.scale * factor, bounds.left + bounds.width / 2, bounds.top + bounds.height / 2);
-    };
-
-    const pan = (deltaX, deltaY) => {
-      state.x += deltaX;
-      state.y += deltaY;
-      state.touched = true;
-      update();
-    };
-
-    const onWheel = event => {
-      event.preventDefault();
-      const factor = Math.exp(-event.deltaY * 0.002);
-      zoomAt(state.scale * factor, event.clientX, event.clientY);
-    };
-
-    const onPointerDown = event => {
-      if (event.button !== 0 || event.target.closest('button')) return;
-      state.dragging = true;
-      state.lastX = event.clientX;
-      state.lastY = event.clientY;
-      stage.classList.add('is-dragging');
-      stage.focus({ preventScroll: true });
-      stage.setPointerCapture(event.pointerId);
-    };
-
-    const onPointerMove = event => {
-      if (!state.dragging) return;
-      pan(event.clientX - state.lastX, event.clientY - state.lastY);
-      state.lastX = event.clientX;
-      state.lastY = event.clientY;
-    };
-
-    const endDrag = event => {
-      if (!state.dragging) return;
-      state.dragging = false;
-      stage.classList.remove('is-dragging');
-      if (stage.hasPointerCapture(event.pointerId)) stage.releasePointerCapture(event.pointerId);
-    };
-
-    const onKeyDown = event => {
-      const step = event.shiftKey ? 96 : 42;
-      switch (event.key) {
-      case '+':
-      case '=':
-        event.preventDefault();
-        zoomFromCenter(1.25);
-        break;
-      case '-':
-      case '_':
-        event.preventDefault();
-        zoomFromCenter(0.8);
-        break;
-      case '0':
-        event.preventDefault();
-        fitView();
-        break;
-      case 'ArrowUp':
-        event.preventDefault();
-        pan(0, step);
-        break;
-      case 'ArrowDown':
-        event.preventDefault();
-        pan(0, -step);
-        break;
-      case 'ArrowLeft':
-        event.preventDefault();
-        pan(step, 0);
-        break;
-      case 'ArrowRight':
-        event.preventDefault();
-        pan(-step, 0);
-        break;
-      default:
-        break;
-      }
-    };
-
-    zoomOutButton.addEventListener('click', () => zoomFromCenter(0.8));
-    zoomInButton.addEventListener('click', () => zoomFromCenter(1.25));
-    resetButton.addEventListener('click', fitView);
-    stage.addEventListener('wheel', onWheel, { passive: false });
-    stage.addEventListener('pointerdown', onPointerDown);
-    stage.addEventListener('pointermove', onPointerMove);
-    stage.addEventListener('pointerup', endDrag);
-    stage.addEventListener('pointercancel', endDrag);
-    stage.addEventListener('keydown', onKeyDown);
-
-    if (!fullscreen) {
-      const availableWidth = Math.max(stage.clientWidth - 32, 240);
-      const widthScale = Math.min(availableWidth / size.width, 1);
-      stage.style.height = `${clamp(size.height * widthScale + 32, 220, 520)}px`;
-    }
-
-    const resizeObserver = new ResizeObserver(() => {
-      if (!state.touched) fitView();
-    });
-    resizeObserver.observe(stage);
-    requestAnimationFrame(fitView);
-
-    return {
-      fitView,
-      destroy() {
-        resizeObserver.disconnect();
-        stage.removeEventListener('wheel', onWheel);
-        stage.removeEventListener('pointerdown', onPointerDown);
-        stage.removeEventListener('pointermove', onPointerMove);
-        stage.removeEventListener('pointerup', endDrag);
-        stage.removeEventListener('pointercancel', endDrag);
-        stage.removeEventListener('keydown', onKeyDown);
-      }
-    };
-  }
-
-  function parseSVG(markup) {
-    const wrapper = document.createElement('div');
-    wrapper.innerHTML = DOMPurify.sanitize(markup, {
-      USE_PROFILES: { svg: true, svgFilters: true },
-      ADD_TAGS: ['foreignObject']
-    });
-    return wrapper.querySelector('svg');
-  }
-
-  function openDiagramDialog(svgMarkup, index) {
-    if (activeDiagramDialog?.open) activeDiagramDialog.close();
-
-    const dialog = document.createElement('dialog');
-    dialog.className = 'diagram-dialog';
-    dialog.setAttribute('aria-label', `Mermaid 图表 ${index + 1} 大图`);
-
-    const shell = document.createElement('div');
-    shell.className = 'diagram-dialog-shell';
-    const header = document.createElement('header');
-    header.className = 'diagram-dialog-header';
-    const title = document.createElement('strong');
-    title.textContent = `Mermaid 图表 ${index + 1}`;
-    const subtitle = document.createElement('span');
-    subtitle.textContent = '滚轮缩放 · 拖拽移动 · 方向键平移';
-    const closeButton = makeIconButton('关闭大图', 'close');
-    header.append(title, subtitle, closeButton);
-
-    const stage = document.createElement('div');
-    stage.className = 'diagram-dialog-stage';
-    stage.setAttribute('aria-label', `Mermaid 图表 ${index + 1} 大图`);
-    const svg = parseSVG(svgMarkup);
-    if (!svg) return;
-
-    shell.append(header, stage);
-    dialog.append(shell);
-    document.body.append(dialog);
-    activeDiagramDialog = dialog;
-
-    let controller;
-    dialog.addEventListener('close', () => {
-      controller?.destroy();
-      dialog.remove();
-      if (activeDiagramDialog === dialog) activeDiagramDialog = null;
-    }, { once: true });
-    dialog.addEventListener('click', event => {
-      if (event.target === dialog) dialog.close();
-    });
-    closeButton.addEventListener('click', () => dialog.close());
-
-    dialog.showModal();
-    controller = attachDiagramNavigation(stage, svg, { fullscreen: true });
-    requestAnimationFrame(() => stage.focus({ preventScroll: true }));
   }
 
   function makeDiagramCard() {
@@ -951,7 +687,7 @@
     const openButton = makeIconButton('放大查看', 'expand');
     openButton.disabled = true;
 
-    tools.append(openButton, copySourceButton, copySVGButton, saveSVGButton);
+    tools.append(makeGridButton(), copySourceButton, copySVGButton, saveSVGButton, openButton);
 
     const stage = document.createElement('div');
     stage.className = 'diagram-stage';
@@ -962,12 +698,23 @@
   }
 
   function diagramConfig() {
+    const isDark = currentTheme ? Boolean(currentTheme.isDark) : media.matches;
+    const themeMermaid = currentTheme?.mermaid;
     return {
       startOnLoad: false,
       securityLevel: 'strict',
       suppressErrorRendering: true,
-      theme: media.matches ? 'dark' : 'default',
-      flowchart: { htmlLabels: false, useMaxWidth: true },
+      theme: themeMermaid?.theme || (isDark ? 'dark' : 'default'),
+      htmlLabels: false,
+      themeVariables: {
+        fontFamily: '-apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif',
+        mainBkg: themeMermaid?.mainBkg || (isDark ? '#203740' : '#edf5f5'),
+        textColor: themeMermaid?.textColor || (isDark ? '#edf5f6' : '#15373e'),
+        nodeBorder: themeMermaid?.nodeBorder || (isDark ? '#739ba2' : '#719a9f'),
+        lineColor: themeMermaid?.lineColor || (isDark ? '#a1b8c2' : '#576e78'),
+        edgeLabelBackground: themeMermaid?.edgeLabelBackground || (isDark ? '#18242c' : '#f6f9fa')
+      },
+      flowchart: { useMaxWidth: true, wrappingWidth: 350, padding: 16, rankSpacing: 42 },
       sequence: { useMaxWidth: true }
     };
   }
@@ -1018,7 +765,12 @@
     });
     record.openButton.addEventListener('click', () => {
       if (record.openButton.disabled) return;
-      openDiagramDialog(record.svgMarkup, record.index);
+      record.openButton.focus({ preventScroll: true });
+      if (nativeBridge) {
+        post('openDiagram', { svg: record.svgMarkup, number: record.index + 1 });
+      } else {
+        activeDiagramDialog = showDiagram(record.svgMarkup, record.index + 1, () => { activeDiagramDialog = null; });
+      }
     });
     return record;
   }
@@ -1110,7 +862,13 @@
       item.placeholder.replaceWith(record.card);
       return record;
     });
-    for (const record of unused) record.navigation?.destroy();
+    for (const record of unused) {
+      record.navigation?.destroy();
+      record.svgMarkup = '';
+      record.source = '';
+      record.renderedSource = null;
+      record.attemptedSource = null;
+    }
     return pending;
   }
 
@@ -1156,6 +914,27 @@
       invalidateSourceGeometry();
     }
   }
+  function hashString128(value) {
+    let h1 = 0x811c9dc5;
+    let h2 = 0x9e3779b1;
+    let h3 = 0x85ebca77;
+    let h4 = 0xc2b2ae3d;
+    for (let i = 0; i < value.length; i += 1) {
+      const code = value.charCodeAt(i);
+      h1 = Math.imul(h1 ^ code, 0x01000193);
+      h2 = Math.imul(h2 ^ (code + i), 0x85ebca6b);
+      h3 = Math.imul(h3 ^ (code ^ (i & 0xff)), 0xc2b2ae35);
+      h4 = Math.imul(h4 ^ ((code << 5) | (i & 0x1f)), 0x27d4eb2f);
+    }
+    return `${value.length}:${h1 >>> 0}:${h2 >>> 0}:${h3 >>> 0}:${h4 >>> 0}`;
+  }
+
+  function blockSignature(node) {
+    const raw = node.nodeType === Node.ELEMENT_NODE ? node.outerHTML : (node.nodeValue || '');
+    if (raw.length <= 128) return `=${raw}`;
+    return `#${hashString128(raw)}:${raw.slice(0, 24)}:${raw.slice(-24)}`;
+  }
+
   function reconcileBody(fragment, canReuse) {
     if (!canReuse) {
       article.replaceChildren(fragment);
@@ -1165,7 +944,7 @@
 
     const next = [...fragment.childNodes].map(node => ({
       node,
-      signature: node.nodeType === Node.ELEMENT_NODE ? node.outerHTML : node.nodeValue
+      signature: blockSignature(node)
     }));
     if (!bodyBlocks) {
       article.replaceChildren(fragment);
@@ -1217,7 +996,13 @@
     const source = job.markdown;
 
     if (!source.trim()) {
-      for (const record of diagramRecords) record.navigation?.destroy();
+      for (const record of diagramRecords) {
+        record.navigation?.destroy();
+        record.svgMarkup = '';
+        record.source = '';
+        record.renderedSource = null;
+        record.attemptedSource = null;
+      }
       diagramRecords = [];
       article.replaceChildren();
       bodyBlocks = null;
@@ -1234,6 +1019,7 @@
     const environment = {};
     const html = markdownRenderer.render(source, environment);
     const fragment = sanitizeHTML(html);
+    wrapTables(fragment);
     rewriteRelativeResources(fragment);
     const pending = reconcileDiagrams(fragment, configKey);
     const canReuse = !diagramRecords.length && !environment.references && !environment.footnotes && !environment.duplicateHeading;
@@ -1341,6 +1127,13 @@
   }
 
   article.addEventListener('click', event => {
+    const copyButton = event.target.closest('button.code-copy-button');
+    if (copyButton) {
+      event.preventDefault();
+      handleCodeCopyClick(copyButton);
+      return;
+    }
+
     const link = event.target.closest('a[href]');
     if (!link) return;
     const href = link.getAttribute('href') || '';
@@ -1380,7 +1173,7 @@
   window.mermarkScrollToSourcePosition = scrollToSourcePosition;
   window.mermarkSetScrollSync = setScrollSync;
 
-  window.mermarkExportHTML = () => {
+  window.mermarkExportHTML = (stylesheets = {}) => {
     if (!completedPayload || !isRenderedRevision(completedPayload.revision, completedPayload.pageID)) {
       throw new Error('Preview or Mermaid diagrams are not ready for export');
     }
@@ -1399,24 +1192,29 @@
       cleanSVG.removeAttribute('height');
       cleanSVG.style.width = '100%';
       cleanSVG.style.height = 'auto';
-      cleanSVG.style.maxWidth = '100%';
+      cleanSVG.style.maxWidth = `min(100%, ${readSVGSize(svg).width * 1.25}px)`;
       stage.classList.remove('diagram-viewport', 'is-dragging');
       stage.classList.add('diagram-export-stage');
       stage.removeAttribute('style');
+      stage.style.backgroundColor = getComputedStyle(article.querySelector('.diagram-stage')).backgroundColor;
       stage.removeAttribute('tabindex');
       stage.replaceChildren(cleanSVG);
     });
     const styles = [...document.styleSheets].map(sheet => {
       try {
-        const rules = [...sheet.cssRules].map(rule => rule.cssText).join('\n');
         const mediaQuery = sheet.media?.mediaText?.trim();
-        return mediaQuery ? `@media ${mediaQuery} {\n${rules}\n}` : rules;
+        if (sheet.disabled || mediaQuery === 'not all') return '';
+        const rules = stylesheets[sheet.ownerNode?.getAttribute('href')]
+          ?? [...sheet.cssRules].map(rule => rule.cssText).join('\n');
+        return mediaQuery && mediaQuery !== 'all' ? `@media ${mediaQuery} {\n${rules}\n}` : rules;
       } catch (_) {
         return '';
       }
-    }).join('\n');
+    }).filter(Boolean).join('\n');
+    const activeThemeID = escapeAttribute(document.documentElement.dataset.theme || (media.matches ? 'github-dark' : 'github-light'));
+    const activeAppearance = document.documentElement.dataset.appearance || (media.matches ? 'dark' : 'light');
     return `<!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="${activeThemeID}" data-appearance="${activeAppearance}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -1437,11 +1235,66 @@
     invalidateSourceGeometry();
   }
 
+  function escapeAttribute(value) {
+    return String(value).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  }
+
+  function applyThemeToPreview(theme, options = {}) {
+    if (!theme || typeof theme !== 'object') return;
+    const isDark = Boolean(theme.isDark);
+    const id = typeof theme.id === 'string' && theme.id ? theme.id : (isDark ? 'github-dark' : 'github-light');
+    const previousMermaidKey = JSON.stringify(diagramConfig());
+    currentTheme = {
+      id,
+      isDark,
+      mermaid: theme.mermaid && typeof theme.mermaid === 'object' ? { ...theme.mermaid } : null
+    };
+
+    const lightLink = document.getElementById('gh-light-css');
+    const darkLink = document.getElementById('gh-dark-css');
+    if (lightLink) {
+      lightLink.disabled = isDark;
+      lightLink.media = isDark ? 'not all' : 'all';
+    }
+    if (darkLink) {
+      darkLink.disabled = !isDark;
+      darkLink.media = isDark ? 'all' : 'not all';
+    }
+
+    document.documentElement.dataset.theme = id;
+    document.documentElement.dataset.appearance = isDark ? 'dark' : 'light';
+    document.documentElement.style.colorScheme = isDark ? 'dark' : 'light';
+
+    const nextMermaidKey = JSON.stringify(diagramConfig());
+    const hasDiagrams = Boolean(article.querySelector('.diagram-stage') || article.querySelector(diagramSelector));
+    const hasRenderedRevision = currentPayload && Number.isSafeInteger(currentPayload.revision);
+
+    clearTimeout(themeMermaidTimer);
+    themeMermaidTimer = null;
+
+    if (hasDiagrams && hasRenderedRevision && previousMermaidKey !== nextMermaidKey) {
+      if (options.isPreview) {
+        themeMermaidTimer = setTimeout(() => {
+          themeMermaidTimer = null;
+          requestRender(currentPayload, true);
+        }, 220);
+      } else {
+        requestRender(currentPayload, true);
+      }
+    }
+    invalidateSourceGeometry();
+  }
+
   window.mermarkSetFontSize = size => {
     applyFontSizeToPreview(size);
   };
 
+  window.mermarkSetTheme = (theme, options = {}) => {
+    applyThemeToPreview(theme, options);
+  };
+
   media.addEventListener('change', () => {
+    if (currentTheme) return;
     if (article.querySelector('.diagram-stage') || article.querySelector(diagramSelector)) {
       requestRender(currentPayload, true);
     } else {

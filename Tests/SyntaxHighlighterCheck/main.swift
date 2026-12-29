@@ -96,13 +96,22 @@ struct SyntaxHighlighterCheck {
         }
         _ = update(NSRange(location: 0, length: view.textStorage!.length))
         for (old, new) in [("普通", "更长的普通"), ("一段", "两行\n短"), ("```md", "md"),
-                           ("md\n", "```md\n"), ("`text`", "text"), ("末行", "末行\n# 末尾")] {
+                           ("md\n", "```md\n"), ("`text`", "text"), ("```\n\n", "``\n\n"),
+                           ("末行", "末行\n# 末尾"), ("```md\n", "```md\n`inline` ")] {
             let range = (view.string as NSString).range(of: old)
+            require(range.location != NSNotFound, "test edit target missing: \(old)")
             view.textStorage!.replaceCharacters(in: range, with: new)
             rev += 1
             let changed = update(NSRange(location: range.location, length: new.utf16.count))
             if rev == 2 { require(changed.length < view.textStorage!.length, "ordinary edits must stay local") }
         }
+        let allLength = view.textStorage!.length
+        view.textStorage!.replaceCharacters(in: NSRange(location: 0, length: allLength), with: "")
+        rev += 1
+        _ = update(NSRange(location: 0, length: 0))
+        view.textStorage!.replaceCharacters(in: NSRange(location: 0, length: 0), with: "重新输入 `code` 内容")
+        rev += 1
+        _ = update(NSRange(location: 0, length: view.textStorage!.length))
     }
 
     @MainActor static func testIgnoreStalePatch() {

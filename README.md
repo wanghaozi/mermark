@@ -7,7 +7,7 @@ Mermark 是一款原生、离线优先的 macOS Markdown 编辑器，以 GitHub 
 - 原生 macOS document-based 应用，可新建、打开和保存 Markdown 文件
 - 编辑、分栏、预览三种视图，以及文档大纲、标题跳转和状态栏
 - 分栏模式下编辑器与预览双向同步滚动
-- editor 面板顶部提供自动换行开关，并记住上次选择
+- 编辑和分栏视图的窗口工具栏提供自动换行开关，并记住上次选择
 - 跨文档统一并持久化的窗口布局偏好，新窗口和重启后均应用同一布局
 - 基于 AppKit `NSTextView` 的编辑器，支持查找、撤销和 Markdown 语法高亮
 - 中文输入法组合输入不会被预览刷新或语法高亮打断
@@ -19,6 +19,25 @@ Mermark 是一款原生、离线优先的 macOS Markdown 编辑器，以 GitHub 
 - Mermaid 源码 / SVG 复制和 SVG 导出
 - 受控的本地相对图片读取与 HTML 清洗
 - 自包含 HTML 和 PDF 导出
+- 内置版本检查更新：基于 GitHub Releases API 检测新版本、展示更新内容并匹配架构下载（可在设置中关闭）
+
+## 下载与安装
+
+前往 [GitHub Releases](https://github.com/wanghaozi/mermark/releases/latest) 下载对应架构的压缩包：
+
+- **Apple Silicon（M1 / M2 / M3 / M4）**：`Mermark-<version>-macos-arm64.zip`
+- **Intel Mac**：`Mermark-<version>-macos-x86_64.zip`
+- **通用版（Universal）**：`Mermark-<version>-macos-universal.zip`
+
+解压后将 `Mermark.app` 拖入 `/Applications`。发布包附带 `SHA256SUMS.txt` 可用于校验文件完整性。
+
+> **首次打开提示**：当前发布包使用 **ad-hoc 签名**（暂未经过 Apple Developer ID 签名与公证）。如果系统提示“无法验证开发者”或“应用已损坏”，请在终端执行以下命令放行：
+>
+> ```bash
+> xattr -dr com.apple.quarantine /Applications/Mermark.app
+> ```
+>
+> 或前往「系统设置 → 隐私与安全性」点击「仍要打开」。
 
 ## 系统要求
 
@@ -46,7 +65,7 @@ Mermark 是一款原生、离线优先的 macOS Markdown 编辑器，以 GitHub 
 ./scripts/run-app.sh
 ```
 
-打开应用后会先进入欢迎页，可以从“最近打开”继续编辑，也可以点击“打开文件夹”浏览项目中的 Markdown 文件，或使用“打开文件”直接选择 `.md` / `.markdown` 文件。默认分栏模式会同时显示编辑器和 GitHub 风格预览。
+直接启动应用会进入首页。从 Finder 双击 Markdown 文件会直接打开文档，点击工具栏的首页按钮可回到首页。在首页，可以从“最近打开”继续编辑，也可以点击“打开文件夹”浏览项目中的 Markdown 文件，或使用“打开文件”直接选择 `.md` / `.markdown` 文件。默认分栏模式会同时显示编辑器和 GitHub 风格预览。
 
 > 当前构建使用本机 ad-hoc 签名，适合本地开发和测试。分发给其他用户前需要配置正式的 Developer ID 签名与公证。
 
@@ -71,7 +90,7 @@ sequenceDiagram
 | 缩放 | 滚轮、工具栏 `+` / `-`、键盘 `+` / `-` |
 | 平移 | 按住鼠标拖拽、方向键 |
 | 恢复适配 | “重置视图”或键盘 `0` |
-| 聚焦查看 | “放大查看”打开大图模式 |
+| 聚焦查看 | “放大查看”打开覆盖当前文档窗口的大图浮层 |
 | 复用图表 | 复制 Mermaid 源码、复制 SVG 或导出 SVG |
 
 ## 验证
@@ -114,8 +133,10 @@ Mermark 锁定前端依赖版本，以提供稳定、离线、接近 GitHub 的�
 - highlight.js 11.12.0
 - github-markdown-css 5.9.0
 
-以上组件使用各自的开源许可证。正式发布前应在应用的 About / Acknowledgements 中附带完整许可证文本。
+以上组件使用各自的开源许可证，完整说明与许可证文本见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)，也可在应用「设置 → 兼容组件 → 开源许可与第三方声明」中查看。
 
 ## 许可
 
-当前仓库尚未声明项目级开源许可证；除第三方组件另有许可外，项目源码保留全部权利。
+本项目自身源码与原创资源采用 **MIT + No Capture License (MITNC-1.1)**（SPDX: `LicenseRef-MITNC-1.1`），属于 **Source-Available 许可**（非 OSI 认证的传统开源协议）。完整条款见 [LICENSE](LICENSE)。
+
+`Sources/Mermark/Resources/vendor/` 下打包的第三方前端组件不受 `MITNC-1.1` 影响，继续沿用其各自原有的开源许可证，详见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。

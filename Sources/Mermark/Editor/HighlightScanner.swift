@@ -41,7 +41,8 @@ struct HighlightScanner: Sendable {
         Rule(#"-->|---|-.->|==>"#, .green)
     ]
 
-    private var previous: String?
+    private var previousLength: Int?
+    private var backtickOffsets: [Int] = []
     private var codeRanges: [NSRange] = []
     private var wasPlain = false
     private static let batchSize = 8192
@@ -88,7 +89,10 @@ struct HighlightScanner: Sendable {
                 append(span, rule.style)
             }
         }
-        previous = text
+        if local == nil, !Task.isCancelled {
+            backtickOffsets = Self.collectBacktickOffsets(in: source)
+        }
+        previousLength = source.length
         // A plain document can still have many AppKit font fallback runs.
         // Rewriting even one unchanged line can invalidate all of those runs.
         // Only a whole-document scan can establish this invariant again.
@@ -116,26 +120,67 @@ struct HighlightScanner: Sendable {
     // A change to a backtick run can change pairings arbitrarily far away.
     // Otherwise the old pairs still hold, including across a split/joined line.
     private mutating func localRange(for edit: NSRange, in text: NSString) -> NSRange? {
-        guard let old = previous as NSString?, edit.location != NSNotFound,
+        guard let oldLength = previousLength, edit.location != NSNotFound,
               NSMaxRange(edit) <= text.length else { return nil }
-        let delta = text.length - old.length
+        let delta = text.length - oldLength
         guard edit.length >= delta else { return nil }
         let start = max(0, edit.location - 1)
         let end = min(text.length, NSMaxRange(edit) + 1)
         let changed = NSRange(location: start, length: end - start)
         let replaced = NSRange(location: start, length: changed.length - delta)
         guard text.range(of: "`", options: .literal, range: changed).location == NSNotFound,
-              old.range(of: "`", options: .literal, range: replaced).location == NSNotFound
+              !hasBacktick(in: replaced)
         else { return nil }
         if delta != 0 {
+            let oldEditEnd = NSMaxRange(edit) - delta
             for i in codeRanges.indices {
-                if codeRanges[i].location >= NSMaxRange(edit) - delta {
+                if codeRanges[i].location >= oldEditEnd {
                     codeRanges[i].location += delta
                 } else if NSMaxRange(codeRanges[i]) > edit.location {
                     codeRanges[i].length += delta
                 }
             }
+            let firstToShift = lowerBound(for: oldEditEnd)
+            for i in firstToShift..<backtickOffsets.count {
+                backtickOffsets[i] += delta
+            }
         }
         return text.lineRange(for: changed)
+    }
+
+    private func lowerBound(for offset: Int) -> Int {
+        var lo = 0
+        var hi = backtickOffsets.count
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2
+            if backtickOffsets[mid] < offset {
+                lo = mid + 1
+            } else {
+                hi = mid
+            }
+        }
+        return lo
+    }
+
+    private func hasBacktick(in range: NSRange) -> Bool {
+        guard range.length > 0 else { return false }
+        let index = lowerBound(for: range.location)
+        return index < backtickOffsets.count && backtickOffsets[index] < NSMaxRange(range)
+    }
+
+    private static func collectBacktickOffsets(in text: NSString) -> [Int] {
+        let length = text.length
+        guard length > 0 else { return [] }
+        var offsets: [Int] = []
+        let chunkSize = min(length, 4096)
+        var units = [unichar](repeating: 0, count: chunkSize)
+        for base in stride(from: 0, to: length, by: chunkSize) {
+            let count = min(chunkSize, length - base)
+            text.getCharacters(&units, range: NSRange(location: base, length: count))
+            for i in 0..<count where units[i] == 0x60 {
+                offsets.append(base + i)
+            }
+        }
+        return offsets
     }
 }

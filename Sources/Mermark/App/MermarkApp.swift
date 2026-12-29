@@ -6,15 +6,11 @@ struct MermarkApp: App {
     @NSApplicationDelegateAdaptor(MermarkApplicationDelegate.self) private var appDelegate
     @StateObject private var fontManager = FontManager.shared
     @StateObject private var layoutStore = WindowLayoutStore.shared
+    @StateObject private var themeManager = ThemeManager.shared
     @StateObject private var recentDocuments = RecentDocumentsStore.shared
+    @StateObject private var updateManager = UpdateManager.shared
 
     var body: some Scene {
-        WindowGroup("Mermark") {
-            HomeView()
-                .environmentObject(recentDocuments)
-                .frame(minWidth: 760, minHeight: 520)
-        }
-
         DocumentGroup(newDocument: MarkdownDocument()) { file in
             EditorWindow(
                 document: file.$document,
@@ -23,8 +19,75 @@ struct MermarkApp: App {
                 recentDocuments: recentDocuments
             )
             .environmentObject(layoutStore)
+            .environmentObject(themeManager)
         }
+        .windowToolbarStyle(.unifiedCompact)
         .commands {
+            EditorCommands(layoutStore: layoutStore)
+
+            CommandMenu("皮肤") {
+                ForEach(ThemeMode.allCases) { mode in
+                    Button {
+                        themeManager.themeMode = mode
+                    } label: {
+                        if themeManager.themeMode == mode {
+                            Label(mode.title, systemImage: "checkmark")
+                        } else {
+                            Text(mode.title)
+                        }
+                    }
+                }
+
+                Divider()
+
+                Button("切换浅色 / 深色") {
+                    themeManager.toggleLightDark()
+                }
+                .keyboardShortcut("t", modifiers: [.command, .option])
+
+                Divider()
+
+                Section("浅色皮肤") {
+                    ForEach(AppTheme.lightThemes) { theme in
+                        Button {
+                            themeManager.selectTheme(theme.id)
+                        } label: {
+                            let label = theme.isGitHubCompatible ? "\(theme.name)（兼容基线）" : theme.name
+                            if themeManager.lightThemeID == theme.id {
+                                Label(label, systemImage: "checkmark")
+                            } else {
+                                Text(label)
+                            }
+                        }
+                    }
+                }
+
+                Divider()
+
+                Section("深色皮肤") {
+                    ForEach(AppTheme.darkThemes) { theme in
+                        Button {
+                            themeManager.selectTheme(theme.id)
+                        } label: {
+                            let label = theme.isGitHubCompatible ? "\(theme.name)（兼容基线）" : theme.name
+                            if themeManager.darkThemeID == theme.id {
+                                Label(label, systemImage: "checkmark")
+                            } else {
+                                Text(label)
+                            }
+                        }
+                    }
+                }
+            }
+
+            CommandGroup(after: .appInfo) {
+                Button("检查更新…") {
+                    Task { @MainActor in
+                        await updateManager.checkForUpdatesManually(presentAlerts: true)
+                    }
+                }
+            }
+
             CommandGroup(replacing: .newItem) {
                 Button("新建文档") {
                     NSDocumentController.shared.newDocument(nil)
@@ -33,7 +96,11 @@ struct MermarkApp: App {
             }
 
             CommandGroup(replacing: .help) {
-                Link("Mermark 使用说明", destination: URL(string: "https://github.github.com/gfm/")!)
+                Link("Mermark 使用文档", destination: UpdateManager.readmeURL)
+                Link("版本发布记录", destination: UpdateManager.releasesPageURL)
+                Link("反馈问题 (GitHub Issues)", destination: UpdateManager.issuesURL)
+                Divider()
+                Link("GitHub Flavored Markdown 规范", destination: URL(string: "https://github.github.com/gfm/")!)
                 Link("Mermaid 语法参考", destination: URL(string: "https://mermaid.js.org/intro/")!)
             }
 
@@ -56,15 +123,39 @@ struct MermarkApp: App {
         Settings {
             SettingsView()
                 .environmentObject(fontManager)
+                .environmentObject(themeManager)
+                .environmentObject(updateManager)
         }
     }
 }
 
+@MainActor
 private final class MermarkApplicationDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldOpenUntitledFile(_ sender: NSApplication) -> Bool {
-        // The custom HomeView is the app's launch surface. DocumentGroup still
-        // handles files opened from Finder and from the recent-file list.
         false
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        UpdateManager.shared.onPresentUpdate = { update in
+            UpdateWindowController.shared.show(update: update)
+        }
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+            HomeWindowController.shared.showOnLaunchIfNeeded()
+        }
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
+            Task { @MainActor in
+                await UpdateManager.shared.checkForUpdatesOnLaunchIfNeeded()
+            }
+        }
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !flag {
+            HomeWindowController.shared.show()
+        }
+        return true
     }
 }
 

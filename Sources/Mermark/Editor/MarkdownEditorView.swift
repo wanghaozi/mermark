@@ -21,6 +21,7 @@ struct MarkdownEditorView: NSViewRepresentable {
     var fontSize: Double
     var lineWrappingEnabled: Bool
     var isScrollSyncEnabled: Bool
+    var theme: AppTheme = .githubLight
     var onSourceScroll: ((SourceScrollPosition) -> Void)?
 
     func makeCoordinator() -> Coordinator {
@@ -77,6 +78,7 @@ struct MarkdownEditorView: NSViewRepresentable {
         scrollView.documentView = textView
         coordinator.attach(textView)
         coordinator.colorScheme = colorScheme
+        coordinator.applyTheme(theme, to: scrollView, textView: textView)
         coordinator.lineWrappingEnabled = lineWrappingEnabled
         coordinator.configureLineWrapping(lineWrappingEnabled, in: scrollView)
         coordinator.observeScrollView(scrollView)
@@ -96,14 +98,20 @@ struct MarkdownEditorView: NSViewRepresentable {
         }
         context.coordinator.parent = self
         guard let textView = context.coordinator.textView else { return }
+        context.coordinator.configureUndoLimit(for: textView)
         context.coordinator.observeScrollView(scrollView)
 
         if context.coordinator.lineWrappingEnabled != lineWrappingEnabled {
             context.coordinator.configureLineWrapping(lineWrappingEnabled, in: scrollView)
         }
 
+        let themeChanged = context.coordinator.currentThemeID != theme.id
+        if themeChanged {
+            context.coordinator.applyTheme(theme, to: scrollView, textView: textView)
+        }
+
         if !textView.hasMarkedText(),
-           context.coordinator.colorScheme != colorScheme || abs(context.coordinator.currentFontSize - fontSize) > 0.01 {
+           themeChanged || context.coordinator.colorScheme != colorScheme || abs(context.coordinator.currentFontSize - fontSize) > 0.01 {
             context.coordinator.currentFontSize = fontSize
             context.coordinator.colorScheme = colorScheme
             textView.font = .monospacedSystemFont(ofSize: CGFloat(fontSize), weight: .regular)
@@ -127,6 +135,7 @@ struct MarkdownEditorView: NSViewRepresentable {
     final class Coordinator: NSObject, NSTextViewDelegate,
                              @preconcurrency NSTextStorageDelegate, @preconcurrency NSTextContentStorageDelegate {
         private static let longParagraphThreshold = 32_768
+        private static let defaultUndoLevels = 100
         private static let hanCharacters = CharacterSet(charactersIn: "\u{4E00}"..."\u{9FFF}")
         var parent: MarkdownEditorView
         var displayedChangeID: UUID?
@@ -148,7 +157,18 @@ struct MarkdownEditorView: NSViewRepresentable {
         var lastHandledRequestID: UUID?
         var currentFontSize: Double = 13
         var colorScheme: ColorScheme?
+        var currentThemeID: AppThemeID?
         var lineWrappingEnabled = true
+
+        func applyTheme(_ theme: AppTheme, to scrollView: NSScrollView, textView: NSTextView) {
+            currentThemeID = theme.id
+            let bg = theme.editorBackground.nsColor
+            scrollView.backgroundColor = bg
+            textView.backgroundColor = bg
+            textView.textColor = theme.syntax.base.nsColor
+            textView.insertionPointColor = theme.accent.nsColor
+            textView.selectedTextAttributes = [.backgroundColor: theme.editorSelection.nsColor]
+        }
 
         init(parent: MarkdownEditorView) {
             self.parent = parent
@@ -162,6 +182,7 @@ struct MarkdownEditorView: NSViewRepresentable {
             lines = LineIndex(view.string as NSString)
             view.textStorage?.delegate = self
             view.delegate = self
+            configureUndoLimit(for: view)
             let center = NotificationCenter.default
             center.addObserver(self, selector: #selector(historyDidChange(_:)),
                                name: .NSUndoManagerDidUndoChange, object: nil)
@@ -169,12 +190,23 @@ struct MarkdownEditorView: NSViewRepresentable {
                                name: .NSUndoManagerDidRedoChange, object: nil)
         }
 
+        func configureUndoLimit(for view: NSTextView) {
+            if let undo = view.undoManager, undo.levelsOfUndo == 0 {
+                undo.levelsOfUndo = Self.defaultUndoLevels
+            }
+        }
+
         func detach() {
             highlightTask?.cancel()
+            highlightTask = nil
             connectScrollController(nil)
             NotificationCenter.default.removeObserver(self, name: .NSUndoManagerDidUndoChange, object: nil)
             NotificationCenter.default.removeObserver(self, name: .NSUndoManagerDidRedoChange, object: nil)
             pendingHistoryEdit = false
+            lines = LineIndex("")
+            scanner = HighlightScanner()
+            dirtyRange = nil
+            nextSourcePosition = nil
             (textView?.textLayoutManager?.textContentManager as? NSTextContentStorage)?.delegate = nil
             textView?.textStorage?.delegate = nil
             textView?.delegate = nil
@@ -328,6 +360,7 @@ struct MarkdownEditorView: NSViewRepresentable {
         func textDidChange(_ notification: Notification) {
             pendingHistoryEdit = false
             guard let textView else { return }
+            configureUndoLimit(for: textView)
 
             // During Chinese/Japanese/Korean input, the text view is still
             // composing a marked string. Publishing it and re-highlighting
@@ -423,7 +456,7 @@ struct MarkdownEditorView: NSViewRepresentable {
             // region before accepting the scanner as the next incremental base.
             dirtyRange = range
             return MarkdownSyntaxHighlighter.apply(
-                batch, to: textView, revision: parent.analysis.revision, baseFontSize: currentFontSize
+                batch, to: textView, revision: parent.analysis.revision, baseFontSize: currentFontSize, theme: parent.theme
             )
         }
 

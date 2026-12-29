@@ -82,6 +82,20 @@ final class PreviewRenderQueue {
         failure = Failure(message: message)
     }
 
+    func invalidate() {
+        work?.cancel()
+        work = nil
+        latest = nil
+        submitted = nil
+        completed = nil
+        isReady = false
+        changeID = nil
+        onExpect = nil
+        onSubmit = nil
+        pageID = UUID().uuidString
+        failure = Failure(message: "预览窗口已关闭。")
+    }
+
     private var latestTicket: Ticket? {
         latest.map { Ticket(revision: $0.revision, pageID: pageID) }
     }

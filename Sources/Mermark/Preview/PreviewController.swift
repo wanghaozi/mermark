@@ -4,6 +4,7 @@ import WebKit
 
 @MainActor
 final class PreviewController: ObservableObject {
+    @Published var diagramOverlay: DiagramOverlayController?
     weak var webView: WKWebView?
     private weak var renderQueue: PreviewRenderQueue?
 
@@ -68,11 +69,13 @@ final class PreviewController: ObservableObject {
     }
 
     func exportHTML(suggestedName: String) {
-        guard let webView, let renderQueue else { return }
+        guard let webView, let renderQueue,
+              let page = AppResources.url(forResource: "preview", withExtension: "html", subdirectory: "Resources")
+        else { return }
         Task {
             do {
                 let ticket = try await renderQueue.prepareForExport()
-                let html = try await Self.renderedHTML(in: webView, ticket: ticket)
+                let html = try await Self.renderedHTML(in: webView, ticket: ticket, resources: page.deletingLastPathComponent())
                 guard renderQueue.isCurrent(ticket) else { throw Self.previewChanged }
                 Self.save(
                     data: Data(html.utf8),
@@ -91,14 +94,19 @@ final class PreviewController: ObservableObject {
     }
 
     private static func renderedHTML(
-        in webView: WKWebView, ticket: PreviewRenderQueue.Ticket
+        in webView: WKWebView, ticket: PreviewRenderQueue.Ticket, resources: URL
     ) async throws -> String {
+        // A file-based WKWebView can apply linked CSS but cannot read its cssRules.
+        var stylesheets: [String: String] = [:]
+        for path in ["vendor/github-markdown-light.css", "vendor/github-markdown-dark.css", "preview.css"] {
+            stylesheets[path] = try String(contentsOf: resources.appendingPathComponent(path), encoding: .utf8)
+        }
         let result = try await webView.callAsyncJavaScript(
             """
             if (!window.mermarkIsRenderedRevision(revision, pageID)) throw new Error('Preview changed');
-            return window.mermarkExportHTML();
+            return window.mermarkExportHTML(stylesheets);
             """,
-            arguments: ["revision": ticket.revision, "pageID": ticket.pageID],
+            arguments: ["revision": ticket.revision, "pageID": ticket.pageID, "stylesheets": stylesheets],
             in: nil,
             contentWorld: .page
         )

@@ -12,6 +12,10 @@ UNIVERSAL_APP_DIR="${OUTPUT_DIR}/Mermark-universal.app"
 cd "${PROJECT_DIR}"
 
 APP_VERSION="$(plutil -extract CFBundleShortVersionString raw -o - "${PROJECT_DIR}/App/Info.plist")"
+if [[ -n "${MERMARK_EXPECT_VERSION:-}" && "${APP_VERSION}" != "${MERMARK_EXPECT_VERSION}" ]]; then
+  echo "Version mismatch: Info.plist has ${APP_VERSION}, expected ${MERMARK_EXPECT_VERSION}" >&2
+  exit 1
+fi
 MODULE_CACHE_DIR="${PROJECT_DIR}/.build/module-cache"
 ARM_BUILD_DIR="${PROJECT_DIR}/.build/arm64"
 INTEL_BUILD_DIR="${PROJECT_DIR}/.build/x86_64"
@@ -21,7 +25,9 @@ mkdir -p "${MODULE_CACHE_DIR}"
 # a mismatched current SDK. The 15.4 SDK is ABI-compatible with our macOS 13
 # deployment target and provides a stable fallback. Full Xcode installations
 # use their selected SDK normally.
-if [[ -d "/Library/Developer/CommandLineTools/SDKs/MacOSX15.4.sdk" ]] && [[ "$(xcode-select -p)" == "/Library/Developer/CommandLineTools" ]]; then
+if [[ -n "${SDKROOT:-}" ]]; then
+  SDK_PATH="${SDKROOT}"
+elif [[ -d "/Library/Developer/CommandLineTools/SDKs/MacOSX15.4.sdk" ]] && [[ "$(xcode-select -p)" == "/Library/Developer/CommandLineTools" ]]; then
   SDK_PATH="/Library/Developer/CommandLineTools/SDKs/MacOSX15.4.sdk"
 else
   SDK_PATH="$(xcrun --sdk macosx --show-sdk-path)"
@@ -105,9 +111,20 @@ ditto -c -k --sequesterRsrc --keepParent "${ARM_APP_DIR}" "${ARM_ZIP}"
 ditto -c -k --sequesterRsrc --keepParent "${INTEL_APP_DIR}" "${INTEL_ZIP}"
 ditto -c -k --sequesterRsrc --keepParent "${UNIVERSAL_APP_DIR}" "${UNIVERSAL_ZIP}"
 
+SHA_FILE="${OUTPUT_DIR}/SHA256SUMS.txt"
+(
+  cd "${OUTPUT_DIR}"
+  shasum -a 256 \
+    "$(basename "${ARM_ZIP}")" \
+    "$(basename "${INTEL_ZIP}")" \
+    "$(basename "${UNIVERSAL_ZIP}")" \
+    > "${SHA_FILE}"
+)
+
 echo "Created ${ARM_APP_DIR}"
 echo "Created ${INTEL_APP_DIR}"
 echo "Created ${UNIVERSAL_APP_DIR}"
 echo "Created ${ARM_ZIP}"
 echo "Created ${INTEL_ZIP}"
 echo "Created ${UNIVERSAL_ZIP}"
+echo "Created ${SHA_FILE}"

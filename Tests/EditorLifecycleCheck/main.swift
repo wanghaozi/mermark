@@ -38,6 +38,11 @@ struct EditorLifecycleCheck {
         view.allowsUndo = true
         view.string = model.document.text
         editor.attach(view)
+        precondition(view.history.levelsOfUndo == 100, "default unlimited undo should be bounded to 100")
+        let customView = Editor(usingTextLayoutManager: true)
+        customView.history.levelsOfUndo = 25
+        editor.configureUndoLimit(for: customView)
+        precondition(customView.history.levelsOfUndo == 25, "existing non-zero undo limit must be preserved")
         let note = Notification(name: NSText.didChangeNotification, object: view)
         view.setMarkedText("拼", selectedRange: NSRange(location: 1, length: 0),
                            replacementRange: NSRange(location: 2, length: 0))

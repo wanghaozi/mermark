@@ -2,6 +2,7 @@
   color-scheme: light dark;
   --mm-editor-font-size: 13px;
   --mm-canvas: #ffffff;
+  --mm-fg: #1f2328;
   --mm-border: #d0d7de;
   --mm-muted: #656d76;
   --mm-subtle: #f6f8fa;
@@ -9,13 +10,39 @@
   --mm-danger: #cf222e;
   --mm-danger-bg: #ffebe9;
   --mm-accent: #0969da;
+  --mm-code-bg: #eff1f3;
+  --mm-blockquote-fg: #59636e;
+  --mm-blockquote-border: #d1d9e0;
+  --mm-hr: #d1d9e0;
+  --mm-mark-bg: #fff8c5;
+  --mm-table-head: #eef4f5;
+  --mm-table-ink: #294951;
+  --mm-table-rule: #dfe7e9;
+  --mm-table-alt: #f8fafb;
+  --mm-grid: #dce5e7;
   --mm-overlay: rgb(255 255 255 / 92%);
   --mm-shadow: rgb(31 35 40 / 16%);
+  --mm-find-match: #ffe08a;
+  --mm-find-active: #ffad1f;
+  --mm-find-active-ring: rgb(255 173 31 / 35%);
+  --mm-pulse-ring: rgb(9 105 218 / 18%);
+  --mm-body-font: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif, "Apple Color Emoji", "Segoe UI Emoji";
+  --mm-heading-font: var(--mm-body-font);
+  --mm-body-line-height: 1.5;
+  --mm-hljs-comment: #6e7781;
+  --mm-hljs-keyword: #cf222e;
+  --mm-hljs-string: #0a3069;
+  --mm-hljs-number: #0550ae;
+  --mm-hljs-title: #8250df;
+  --mm-hljs-attr: #0550ae;
+  --mm-hljs-builtin: #953800;
+  --mm-hljs-meta: #116329;
 }
 
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-appearance]) {
     --mm-canvas: #0d1117;
+    --mm-fg: #f0f6fc;
     --mm-border: #30363d;
     --mm-muted: #8c959f;
     --mm-subtle: #161b22;
@@ -23,9 +50,331 @@
     --mm-danger: #ff7b72;
     --mm-danger-bg: #3b1618;
     --mm-accent: #58a6ff;
+    --mm-code-bg: rgb(110 118 129 / 28%);
+    --mm-blockquote-fg: #9198a1;
+    --mm-blockquote-border: #3d444d;
+    --mm-hr: #3d444d;
+    --mm-mark-bg: rgb(187 128 9 / 25%);
+    --mm-table-head: #1b2c33;
+    --mm-table-ink: #c4e2e8;
+    --mm-table-rule: #303e45;
+    --mm-table-alt: #121a20;
+    --mm-grid: #27353b;
     --mm-overlay: rgb(22 27 34 / 92%);
     --mm-shadow: rgb(1 4 9 / 55%);
+    --mm-find-match: #5f4b16;
+    --mm-find-active: #9a6b00;
+    --mm-find-active-ring: rgb(255 194 61 / 40%);
+    --mm-pulse-ring: rgb(88 166 255 / 22%);
+    --mm-hljs-comment: #8b949e;
+    --mm-hljs-keyword: #ff7b72;
+    --mm-hljs-string: #a5d6ff;
+    --mm-hljs-number: #79c0ff;
+    --mm-hljs-title: #d2a8ff;
+    --mm-hljs-attr: #79c0ff;
+    --mm-hljs-builtin: #ffa657;
+    --mm-hljs-meta: #7ee787;
   }
+}
+
+html[data-appearance="dark"] {
+  --mm-canvas: #0d1117;
+  --mm-fg: #f0f6fc;
+  --mm-border: #30363d;
+  --mm-muted: #8c959f;
+  --mm-subtle: #161b22;
+  --mm-hover: #21262d;
+  --mm-danger: #ff7b72;
+  --mm-danger-bg: #3b1618;
+  --mm-accent: #58a6ff;
+  --mm-code-bg: rgb(110 118 129 / 28%);
+  --mm-blockquote-fg: #9198a1;
+  --mm-blockquote-border: #3d444d;
+  --mm-hr: #3d444d;
+  --mm-mark-bg: rgb(187 128 9 / 25%);
+  --mm-table-head: #1b2c33;
+  --mm-table-ink: #c4e2e8;
+  --mm-table-rule: #303e45;
+  --mm-table-alt: #121a20;
+  --mm-grid: #27353b;
+  --mm-overlay: rgb(22 27 34 / 92%);
+  --mm-shadow: rgb(1 4 9 / 55%);
+  --mm-find-match: #5f4b16;
+  --mm-find-active: #9a6b00;
+  --mm-find-active-ring: rgb(255 194 61 / 40%);
+  --mm-pulse-ring: rgb(88 166 255 / 22%);
+  --mm-hljs-comment: #8b949e;
+  --mm-hljs-keyword: #ff7b72;
+  --mm-hljs-string: #a5d6ff;
+  --mm-hljs-number: #79c0ff;
+  --mm-hljs-title: #d2a8ff;
+  --mm-hljs-attr: #79c0ff;
+  --mm-hljs-builtin: #ffa657;
+  --mm-hljs-meta: #7ee787;
+}
+
+/* Light theme skins */
+html[data-theme="xuan"] {
+  --mm-canvas: #f9f6ef;
+  --mm-fg: #2d2822;
+  --mm-border: #ddd4c0;
+  --mm-muted: #756b5d;
+  --mm-subtle: #f1ebde;
+  --mm-hover: #e8e0cf;
+  --mm-accent: #9e3b24;
+  --mm-code-bg: #efe9db;
+  --mm-blockquote-fg: #6b6154;
+  --mm-blockquote-border: #c9b497;
+  --mm-hr: #ddd4c0;
+  --mm-mark-bg: #f4dfaa;
+  --mm-table-head: #ede5d4;
+  --mm-table-ink: #3e3328;
+  --mm-table-rule: #d9cfb9;
+  --mm-table-alt: #f4efe4;
+  --mm-grid: #dfd6c3;
+  --mm-overlay: rgb(249 246 239 / 94%);
+  --mm-shadow: rgb(62 51 40 / 14%);
+  --mm-pulse-ring: rgb(158 59 36 / 18%);
+  --mm-body-font: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", sans-serif;
+  --mm-heading-font: "Songti SC", "STSong", "Noto Serif CJK SC", Georgia, serif;
+  --mm-body-line-height: 1.75;
+  --mm-hljs-comment: #85796a;
+  --mm-hljs-keyword: #9e3b24;
+  --mm-hljs-string: #3a6b4c;
+  --mm-hljs-number: #9c5c19;
+  --mm-hljs-title: #6f4289;
+  --mm-hljs-attr: #8b4513;
+  --mm-hljs-builtin: #2f6b64;
+  --mm-hljs-meta: #756b5d;
+}
+
+html[data-theme="bamboo"] {
+  --mm-canvas: #f3f7f4;
+  --mm-fg: #1f2d26;
+  --mm-border: #cddcd2;
+  --mm-muted: #5b7065;
+  --mm-subtle: #eaf1ec;
+  --mm-hover: #dde8e0;
+  --mm-accent: #267355;
+  --mm-code-bg: #e5eee8;
+  --mm-blockquote-fg: #4b6156;
+  --mm-blockquote-border: #96bda8;
+  --mm-hr: #cddcd2;
+  --mm-mark-bg: #d9f0d8;
+  --mm-table-head: #e2ede6;
+  --mm-table-ink: #1f4737;
+  --mm-table-rule: #cadad0;
+  --mm-table-alt: #edf4ef;
+  --mm-grid: #cfe0d5;
+  --mm-overlay: rgb(243 247 244 / 94%);
+  --mm-shadow: rgb(31 45 38 / 12%);
+  --mm-pulse-ring: rgb(38 115 85 / 18%);
+  --mm-body-line-height: 1.65;
+  --mm-hljs-comment: #667d71;
+  --mm-hljs-keyword: #b03a48;
+  --mm-hljs-string: #1f6d63;
+  --mm-hljs-number: #945a16;
+  --mm-hljs-title: #6b4c8c;
+  --mm-hljs-attr: #267355;
+  --mm-hljs-builtin: #1f6e73;
+  --mm-hljs-meta: #5b7065;
+}
+
+html[data-theme="mist"] {
+  --mm-canvas: #f6f8fb;
+  --mm-fg: #222934;
+  --mm-border: #d4dce6;
+  --mm-muted: #606e80;
+  --mm-subtle: #edf1f7;
+  --mm-hover: #e2e8f0;
+  --mm-accent: #2d63c8;
+  --mm-code-bg: #e9eef5;
+  --mm-blockquote-fg: #4f5d70;
+  --mm-blockquote-border: #b3c3d8;
+  --mm-hr: #d4dce6;
+  --mm-mark-bg: #dbe9fe;
+  --mm-table-head: #e7eef7;
+  --mm-table-ink: #274066;
+  --mm-table-rule: #cfd8e4;
+  --mm-table-alt: #f0f4fa;
+  --mm-grid: #d2dbe8;
+  --mm-overlay: rgb(246 248 251 / 94%);
+  --mm-shadow: rgb(34 41 52 / 12%);
+  --mm-pulse-ring: rgb(45 99 200 / 18%);
+  --mm-body-line-height: 1.65;
+  --mm-hljs-comment: #687689;
+  --mm-hljs-keyword: #bd2c4c;
+  --mm-hljs-string: #1d7548;
+  --mm-hljs-number: #9e5711;
+  --mm-hljs-title: #6d48b8;
+  --mm-hljs-attr: #2452a8;
+  --mm-hljs-builtin: #126b7a;
+  --mm-hljs-meta: #606e80;
+}
+
+html[data-theme="editorial"] {
+  --mm-canvas: #fcfaf5;
+  --mm-fg: #1d1c1a;
+  --mm-border: #ded8cb;
+  --mm-muted: #6e6a61;
+  --mm-subtle: #f4f0e8;
+  --mm-hover: #e9e4d8;
+  --mm-accent: #264b73;
+  --mm-code-bg: #f1ede4;
+  --mm-blockquote-fg: #545047;
+  --mm-blockquote-border: #b7afa0;
+  --mm-hr: #ded8cb;
+  --mm-mark-bg: #f5e5b8;
+  --mm-table-head: #efebe2;
+  --mm-table-ink: #2b2925;
+  --mm-table-rule: #dbd5c7;
+  --mm-table-alt: #f7f4ee;
+  --mm-grid: #e0dad0;
+  --mm-overlay: rgb(252 250 245 / 94%);
+  --mm-shadow: rgb(29 28 26 / 12%);
+  --mm-pulse-ring: rgb(38 75 115 / 18%);
+  --mm-body-font: "Songti SC", "STSong", "Noto Serif CJK SC", Georgia, "Times New Roman", serif;
+  --mm-heading-font: "Songti SC", "STSong", "Noto Serif CJK SC", Georgia, serif;
+  --mm-body-line-height: 1.8;
+  --mm-hljs-comment: #78736a;
+  --mm-hljs-keyword: #9e2a2b;
+  --mm-hljs-string: #266b46;
+  --mm-hljs-number: #8c4d14;
+  --mm-hljs-title: #6b4585;
+  --mm-hljs-attr: #264b73;
+  --mm-hljs-builtin: #24636b;
+  --mm-hljs-meta: #6e6a61;
+}
+
+/* Dark theme skins */
+html[data-theme="mo"] {
+  --mm-canvas: #1a1917;
+  --mm-fg: #e3ddd3;
+  --mm-border: #36322c;
+  --mm-muted: #9c9487;
+  --mm-subtle: #23211e;
+  --mm-hover: #2c2925;
+  --mm-accent: #d4845a;
+  --mm-code-bg: #26231f;
+  --mm-blockquote-fg: #b4aba0;
+  --mm-blockquote-border: #615548;
+  --mm-hr: #36322c;
+  --mm-mark-bg: rgb(212 132 90 / 28%);
+  --mm-table-head: #2a2520;
+  --mm-table-ink: #e8ddd0;
+  --mm-table-rule: #3f3932;
+  --mm-table-alt: #201e1b;
+  --mm-grid: #302c26;
+  --mm-overlay: rgb(26 25 23 / 93%);
+  --mm-shadow: rgb(0 0 0 / 55%);
+  --mm-pulse-ring: rgb(212 132 90 / 25%);
+  --mm-body-font: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", sans-serif;
+  --mm-heading-font: "Songti SC", "STSong", "Noto Serif CJK SC", Georgia, serif;
+  --mm-body-line-height: 1.75;
+  --mm-hljs-comment: #8f877b;
+  --mm-hljs-keyword: #e88276;
+  --mm-hljs-string: #8fc497;
+  --mm-hljs-number: #e3b36b;
+  --mm-hljs-title: #caa4e8;
+  --mm-hljs-attr: #e69c73;
+  --mm-hljs-builtin: #7ac2ba;
+  --mm-hljs-meta: #9c9487;
+}
+
+html[data-theme="songyan"] {
+  --mm-canvas: #131a1d;
+  --mm-fg: #d8e4e2;
+  --mm-border: #2d3d44;
+  --mm-muted: #859c9c;
+  --mm-subtle: #1b2428;
+  --mm-hover: #233036;
+  --mm-accent: #5cb899;
+  --mm-code-bg: #1c282d;
+  --mm-blockquote-fg: #a2bab8;
+  --mm-blockquote-border: #3d6360;
+  --mm-hr: #2d3d44;
+  --mm-mark-bg: rgb(92 184 153 / 24%);
+  --mm-table-head: #1c2e31;
+  --mm-table-ink: #cfe5e1;
+  --mm-table-rule: #31474d;
+  --mm-table-alt: #162024;
+  --mm-grid: #27373d;
+  --mm-overlay: rgb(19 26 29 / 93%);
+  --mm-shadow: rgb(0 0 0 / 55%);
+  --mm-pulse-ring: rgb(92 184 153 / 24%);
+  --mm-body-line-height: 1.65;
+  --mm-hljs-comment: #768e8e;
+  --mm-hljs-keyword: #f08a84;
+  --mm-hljs-string: #7bd49a;
+  --mm-hljs-number: #e5b56e;
+  --mm-hljs-title: #bda6e8;
+  --mm-hljs-attr: #73d1b2;
+  --mm-hljs-builtin: #67c9d4;
+  --mm-hljs-meta: #859c9c;
+}
+
+html[data-theme="nord"] {
+  --mm-canvas: #2e3440;
+  --mm-fg: #eceff4;
+  --mm-border: #434c5e;
+  --mm-muted: #9aa5b8;
+  --mm-subtle: #353c4a;
+  --mm-hover: #3b4252;
+  --mm-accent: #88c0d0;
+  --mm-code-bg: #3b4252;
+  --mm-blockquote-fg: #b9c3d4;
+  --mm-blockquote-border: #5e81ac;
+  --mm-hr: #434c5e;
+  --mm-mark-bg: rgb(235 203 139 / 26%);
+  --mm-table-head: #3b4252;
+  --mm-table-ink: #e5e9f0;
+  --mm-table-rule: #4c566a;
+  --mm-table-alt: #343b48;
+  --mm-grid: #434c5e;
+  --mm-overlay: rgb(46 52 64 / 93%);
+  --mm-shadow: rgb(15 18 24 / 52%);
+  --mm-pulse-ring: rgb(136 192 208 / 26%);
+  --mm-body-line-height: 1.65;
+  --mm-hljs-comment: #818fa6;
+  --mm-hljs-keyword: #81a1c1;
+  --mm-hljs-string: #a3be8c;
+  --mm-hljs-number: #b48ead;
+  --mm-hljs-title: #88c0d0;
+  --mm-hljs-attr: #8fbcbb;
+  --mm-hljs-builtin: #ebcb8b;
+  --mm-hljs-meta: #d08770;
+}
+
+html[data-theme="dimmed"] {
+  --mm-canvas: #22272e;
+  --mm-fg: #cdd9e5;
+  --mm-border: #444c56;
+  --mm-muted: #8b949e;
+  --mm-subtle: #2d333b;
+  --mm-hover: #373e47;
+  --mm-accent: #6cb6ff;
+  --mm-code-bg: #2d333b;
+  --mm-blockquote-fg: #96a2ae;
+  --mm-blockquote-border: #4c5560;
+  --mm-hr: #444c56;
+  --mm-mark-bg: rgb(198 144 38 / 28%);
+  --mm-table-head: #2b343f;
+  --mm-table-ink: #d5e2ef;
+  --mm-table-rule: #3f4854;
+  --mm-table-alt: #262c34;
+  --mm-grid: #363f4a;
+  --mm-overlay: rgb(34 39 46 / 93%);
+  --mm-shadow: rgb(1 4 9 / 48%);
+  --mm-pulse-ring: rgb(108 182 255 / 24%);
+  --mm-body-line-height: 1.65;
+  --mm-hljs-comment: #768390;
+  --mm-hljs-keyword: #f47067;
+  --mm-hljs-string: #96d0ff;
+  --mm-hljs-number: #6cb6ff;
+  --mm-hljs-title: #dcbdfb;
+  --mm-hljs-attr: #6cb6ff;
+  --mm-hljs-builtin: #f69d50;
+  --mm-hljs-meta: #8ddb8c;
 }
 
 * { box-sizing: border-box; }
@@ -49,47 +398,122 @@ body {
 
 .markdown-body {
   min-width: 240px;
-  max-width: 980px;
+  max-width: 1180px;
   margin: 0 auto;
-  padding: 32px 38px 64px;
+  padding: 36px clamp(22px, 4vw, 54px) 64px;
   /* GitHub's stylesheet sets a fixed 16px here. Keep the app's font-size
      setting on the Markdown content instead of changing the document root,
      which would also scale rem-based spacing. */
   font-size: var(--mm-editor-font-size);
 }
 
+/* Non-GitHub themes override literal colors from github-markdown-*.css while
+   keeping GitHub Light/Dark faithful to GitHub's official stylesheet. */
+html[data-theme]:not([data-theme="github-light"]):not([data-theme="github-dark"]) .markdown-body {
+  color: var(--mm-fg);
+  background-color: var(--mm-canvas);
+  font-family: var(--mm-body-font);
+  line-height: var(--mm-body-line-height);
+}
+
+html[data-theme]:not([data-theme="github-light"]):not([data-theme="github-dark"]) .markdown-body :is(h1, h2, h3, h4, h5, h6) {
+  font-family: var(--mm-heading-font);
+}
+
+html[data-theme]:not([data-theme="github-light"]):not([data-theme="github-dark"]) .markdown-body :is(h1, h2) {
+  border-bottom-color: var(--mm-border);
+}
+
+html[data-theme]:not([data-theme="github-light"]):not([data-theme="github-dark"]) .markdown-body h6 {
+  color: var(--mm-muted);
+}
+
+html[data-theme]:not([data-theme="github-light"]):not([data-theme="github-dark"]) .markdown-body a {
+  color: var(--mm-accent);
+}
+
+html[data-theme]:not([data-theme="github-light"]):not([data-theme="github-dark"]) .markdown-body blockquote {
+  color: var(--mm-blockquote-fg);
+  border-left-color: var(--mm-blockquote-border);
+}
+
+html[data-theme]:not([data-theme="github-light"]):not([data-theme="github-dark"]) .markdown-body hr {
+  background-color: var(--mm-hr);
+}
+
+html[data-theme]:not([data-theme="github-light"]):not([data-theme="github-dark"]) .markdown-body :is(code, tt) {
+  background-color: var(--mm-code-bg);
+}
+
+html[data-theme]:not([data-theme="github-light"]):not([data-theme="github-dark"]) .markdown-body pre {
+  background-color: var(--mm-subtle);
+  border: 1px solid var(--mm-border);
+}
+
+html[data-theme]:not([data-theme="github-light"]):not([data-theme="github-dark"]) .markdown-body pre code {
+  background-color: transparent;
+}
+
+html[data-theme]:not([data-theme="github-light"]):not([data-theme="github-dark"]) .markdown-body kbd {
+  background-color: var(--mm-subtle);
+  border-color: var(--mm-border);
+  box-shadow: inset 0 -1px 0 var(--mm-border);
+  color: var(--mm-fg);
+}
+
+html[data-theme]:not([data-theme="github-light"]):not([data-theme="github-dark"]) .markdown-body mark {
+  background-color: var(--mm-mark-bg);
+  color: var(--mm-fg);
+}
+
 .markdown-body:focus { outline: none; }
 
-/*
- * GitHub's table rules intentionally use a block-level, horizontally
- * scrollable table. Mermark also lets long text break anywhere at the body
- * level, which can make short CJK labels in the first column collapse into
- * one character per line. Keep label columns intact while preserving normal
- * wrapping for long content columns.
- */
-.markdown-body table {
-  table-layout: auto;
+.markdown-body .table-scroll {
+  max-width: 100%;
+  margin: 0 0 1.25rem;
+  overflow-x: auto;
+  border: 1px solid var(--mm-table-rule);
+  border-radius: 8px;
 }
 
-.markdown-body table th,
-.markdown-body table td {
-  vertical-align: middle;
-  word-break: normal;
+.markdown-body .table-scroll:focus-visible {
+  outline: 2px solid var(--mm-accent);
+  outline-offset: 2px;
 }
 
-.markdown-body table th:first-child,
-.markdown-body table td:first-child {
-  min-width: max-content;
-  white-space: nowrap;
-  word-break: keep-all;
-  overflow-wrap: normal;
+.markdown-body .table-scroll > table {
+  display: table;
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  overflow: visible;
+  border-collapse: separate;
 }
 
-.markdown-body table th:not(:first-child),
-.markdown-body table td:not(:first-child) {
-  white-space: normal;
-  word-break: normal;
+.markdown-body .table-scroll :is(th, td) {
+  min-width: 7em;
+  padding: .68em .9em;
+  vertical-align: top;
+  border: 0;
+  border-inline-end: 1px solid var(--mm-table-rule);
+  line-height: 1.65;
   overflow-wrap: anywhere;
+  word-break: normal;
+}
+
+.markdown-body .table-scroll :is(th, td):last-child { border-inline-end: 0; }
+.markdown-body .table-scroll td { border-top: 1px solid var(--mm-table-rule); }
+
+.markdown-body .table-scroll th {
+  background: var(--mm-table-head);
+  color: var(--mm-table-ink);
+  text-align: start;
+}
+
+.markdown-body .table-scroll tr:nth-child(even) { background: var(--mm-table-alt); }
+.markdown-body .table-scroll td code {
+  padding: .08em .28em;
+  border-radius: 3px;
 }
 
 .mermark-find-bar {
@@ -194,21 +618,13 @@ body {
 
 .mermark-find-match {
   border-radius: 2px;
-  background: #ffe08a;
+  background: var(--mm-find-match);
   color: inherit;
 }
 
 .mermark-find-match.mermark-find-active {
-  background: #ffad1f;
-  box-shadow: 0 0 0 2px rgb(255 173 31 / 35%);
-}
-
-@media (prefers-color-scheme: dark) {
-  .mermark-find-match { background: #5f4b16; }
-  .mermark-find-match.mermark-find-active {
-    background: #9a6b00;
-    box-shadow: 0 0 0 2px rgb(255 194 61 / 40%);
-  }
+  background: var(--mm-find-active);
+  box-shadow: 0 0 0 2px var(--mm-find-active-ring);
 }
 
 .markdown-body h1,
@@ -227,7 +643,7 @@ body {
 @keyframes mm-heading-pulse {
   0% {
     background: var(--mm-hover);
-    box-shadow: 0 0 0 6px rgb(9 105 218 / 18%);
+    box-shadow: 0 0 0 6px var(--mm-pulse-ring);
   }
   100% {
     background: transparent;
@@ -276,6 +692,35 @@ body {
   color: inherit;
   background: transparent;
 }
+
+.markdown-body .hljs-comment,
+.markdown-body .hljs-quote { color: var(--mm-hljs-comment); font-style: italic; }
+.markdown-body .hljs-keyword,
+.markdown-body .hljs-selector-tag,
+.markdown-body .hljs-subst { color: var(--mm-hljs-keyword); }
+.markdown-body .hljs-string,
+.markdown-body .hljs-doctag,
+.markdown-body .hljs-regexp { color: var(--mm-hljs-string); }
+.markdown-body .hljs-number,
+.markdown-body .hljs-literal,
+.markdown-body .hljs-variable,
+.markdown-body .hljs-template-variable { color: var(--mm-hljs-number); }
+.markdown-body .hljs-title,
+.markdown-body .hljs-section,
+.markdown-body .hljs-selector-id { color: var(--mm-hljs-title); }
+.markdown-body .hljs-attr,
+.markdown-body .hljs-attribute,
+.markdown-body .hljs-selector-class,
+.markdown-body .hljs-property { color: var(--mm-hljs-attr); }
+.markdown-body .hljs-built_in,
+.markdown-body .hljs-type,
+.markdown-body .hljs-class .hljs-title,
+.markdown-body .hljs-symbol { color: var(--mm-hljs-builtin); }
+.markdown-body .hljs-meta,
+.markdown-body .hljs-link,
+.markdown-body .hljs-name { color: var(--mm-hljs-meta); }
+.markdown-body .hljs-emphasis { font-style: italic; }
+.markdown-body .hljs-strong { font-weight: 600; }
 
 .markdown-body pre.code-block {
   position: relative;
@@ -332,19 +777,18 @@ body {
 .diagram-card {
   position: relative;
   margin: 16px 0;
-  padding: 42px 12px 12px;
+  padding: 0;
   overflow: hidden;
   border: 1px solid var(--mm-border);
-  border-radius: 6px;
-  background: var(--mm-subtle);
+  border-radius: 10px;
+  background: var(--mm-canvas);
 }
 
 .diagram-stage {
   position: relative;
+  width: 100%;
   min-height: 220px;
   overflow: hidden;
-  border: 1px solid var(--mm-border);
-  border-radius: 6px;
   background: var(--mm-canvas);
   cursor: grab;
   outline: none;
@@ -353,8 +797,7 @@ body {
   user-select: none;
 }
 
-.diagram-stage:focus-visible,
-.diagram-dialog-stage:focus-visible {
+.diagram-stage:focus-visible {
   box-shadow: inset 0 0 0 2px var(--mm-accent);
 }
 
@@ -368,6 +811,9 @@ body {
   top: 0;
   left: 0;
   transform-origin: 0 0;
+}
+
+.diagram-viewport.is-dragging .diagram-canvas {
   will-change: transform;
 }
 
@@ -379,10 +825,12 @@ body {
 }
 
 .diagram-tools {
-  position: absolute;
-  top: 7px;
-  right: 8px;
   display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  padding: 5px 10px;
+  border-bottom: 1px solid var(--mm-table-rule);
+  background: var(--mm-table-alt);
   align-items: center;
   gap: 4px;
 }
@@ -424,6 +872,23 @@ body {
   place-items: center;
 }
 
+.diagram-tools .diagram-grid-button,
+.diagram-dialog-header .diagram-grid-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  width: auto;
+  padding: 0 9px;
+  font: 12px/1.2 -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
+.diagram-tools .diagram-grid-button { margin-inline-end: auto; }
+:is(.diagram-tools, .diagram-dialog-header) .diagram-grid-button[aria-pressed="true"] {
+  background: var(--mm-table-head);
+  color: var(--mm-table-ink);
+  box-shadow: inset 0 0 0 1px var(--mm-border);
+}
+
 .diagram-icon-button svg {
   width: 16px;
   height: 16px;
@@ -448,7 +913,6 @@ body {
   background: var(--mm-overlay);
   box-shadow: 0 3px 12px var(--mm-shadow);
   color: var(--mm-muted);
-  -webkit-backdrop-filter: blur(12px);
 }
 
 .diagram-navigation button,
@@ -492,7 +956,6 @@ body {
   opacity: 0;
   pointer-events: none;
   transition: opacity .16s ease;
-  -webkit-backdrop-filter: blur(12px);
 }
 
 .diagram-viewport:hover .diagram-interaction-hint,
@@ -500,53 +963,50 @@ body {
   opacity: 1;
 }
 
+.diagram-overlay,
+.diagram-overlay body {
+  background: transparent;
+}
+
 .diagram-dialog {
-  width: calc(100vw - 28px);
+  width: calc(100% - 24px);
+  height: calc(100% - 24px);
   max-width: none;
-  height: calc(100vh - 28px);
   max-height: none;
+  margin: auto;
   padding: 0;
   overflow: hidden;
-  border: 1px solid var(--mm-border);
-  border-radius: 10px;
+  border: 0;
+  border-radius: 9px;
   background: var(--mm-canvas);
-  color: inherit;
-  box-shadow: 0 20px 56px var(--mm-shadow);
+  color: var(--mm-muted);
+  box-shadow: 0 8px 32px rgb(0 0 0 / 14%);
 }
 
-.diagram-dialog::backdrop {
-  background: rgb(1 4 9 / 48%);
-  -webkit-backdrop-filter: blur(2px);
-}
-
-.diagram-dialog-shell {
+.diagram-dialog[open] {
   display: grid;
-  width: 100%;
-  height: 100%;
-  grid-template-rows: 48px minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
 }
+
+.diagram-dialog::backdrop { background: rgb(12 20 27 / 28%); }
 
 .diagram-dialog-header {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  display: flex;
+  justify-content: flex-end;
   align-items: center;
-  gap: 10px;
-  padding: 0 10px 0 16px;
-  border-bottom: 1px solid var(--mm-border);
-  background: var(--mm-subtle);
-  font: 12px/1.2 -apple-system, BlinkMacSystemFont, sans-serif;
+  gap: 4px;
+  padding: 4px 7px 0;
 }
 
-.diagram-dialog-header strong {
-  font-size: 13px;
-}
+.diagram-dialog-header .diagram-close { width: 36px; height: 32px; }
 
-.diagram-dialog-header span {
-  overflow: hidden;
-  color: var(--mm-muted);
-  font-size: 11px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.diagram-dialog-header .diagram-navigation {
+  position: static;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
 }
 
 .diagram-dialog-stage {
@@ -556,10 +1016,6 @@ body {
   min-height: 0;
   overflow: hidden;
   background-color: var(--mm-canvas);
-  background-image:
-    linear-gradient(var(--mm-border) 1px, transparent 1px),
-    linear-gradient(90deg, var(--mm-border) 1px, transparent 1px);
-  background-size: 24px 24px;
   cursor: grab;
   outline: none;
   overscroll-behavior: contain;
@@ -567,10 +1023,19 @@ body {
   user-select: none;
 }
 
+.diagram-grid-visible .diagram-viewport {
+  background-image:
+    linear-gradient(var(--mm-grid) 1px, transparent 1px),
+    linear-gradient(90deg, var(--mm-grid) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+
 .diagram-export-stage {
   display: grid;
   min-height: 90px;
+  padding: 16px;
   place-items: center;
+  cursor: auto;
 }
 
 .diagram-export-stage svg {
@@ -634,6 +1099,10 @@ body {
     max-width: none;
     padding: 0;
   }
+  .markdown-body .table-scroll { overflow: visible; border-radius: 0; }
+  .markdown-body .table-scroll :is(th, td) { min-width: 0; }
+  .table-scroll tr { break-inside: avoid; }
+  .diagram-grid-visible .diagram-viewport { background-image: none; }
   .diagram-tools { display: none !important; }
   .diagram-navigation,
   .diagram-interaction-hint,

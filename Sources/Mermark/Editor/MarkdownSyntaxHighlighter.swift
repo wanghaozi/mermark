@@ -4,48 +4,77 @@ import AppKit
 enum MarkdownSyntaxHighlighter {
     // Synchronous reference path for fixtures and benchmarks. Live editors
     // prepare their patches off the main thread and apply one batch at a time.
-    static func apply(to textView: NSTextView, baseFontSize: Double = 13) {
+    static func apply(to textView: NSTextView, baseFontSize: Double = 13, theme: AppTheme? = nil) {
         guard !textView.hasMarkedText(), let storage = textView.textStorage else { return }
         var scanner = HighlightScanner()
         let patch = scanner.scan(text: storage.string, dirtyRange: NSRange(location: 0, length: storage.length), revision: 0)
         for batch in patch.batches {
-            apply(batch, to: textView, revision: 0, baseFontSize: baseFontSize)
+            apply(batch, to: textView, revision: 0, baseFontSize: baseFontSize, theme: theme)
         }
+    }
+
+    private struct Palette {
+        let themeID: AppThemeID
+        let fontSize: Double
+        let baseFont: NSFont
+        let boldFont: NSFont
+        let baseColor: NSColor
+        let blue: NSColor
+        let purple: NSColor
+        let orange: NSColor
+        let green: NSColor
+        let pink: NSColor
+        let teal: NSColor
+        let baseAttributes: [NSAttributedString.Key: Any]
+
+        init(theme: AppTheme, fontSize: Double) {
+            self.themeID = theme.id
+            self.fontSize = fontSize
+            let size = CGFloat(fontSize)
+            baseFont = .monospacedSystemFont(ofSize: size, weight: .regular)
+            boldFont = .monospacedSystemFont(ofSize: size, weight: .semibold)
+            baseColor = theme.syntax.base.nsColor
+            blue = theme.syntax.heading.nsColor
+            purple = theme.syntax.purple.nsColor
+            orange = theme.syntax.list.nsColor
+            green = theme.syntax.green.nsColor
+            pink = theme.syntax.code.nsColor
+            teal = theme.syntax.table.nsColor
+            baseAttributes = [.font: baseFont, .foregroundColor: baseColor]
+        }
+    }
+
+    private static var cachedPalette: Palette?
+
+    private static func palette(theme: AppTheme, fontSize: Double) -> Palette {
+        if let cached = cachedPalette,
+           cached.themeID == theme.id,
+           abs(cached.fontSize - fontSize) <= 0.01 {
+            return cached
+        }
+        let next = Palette(theme: theme, fontSize: fontSize)
+        cachedPalette = next
+        return next
     }
 
     @discardableResult
     static func apply(_ batch: HighlightPatch.Batch, to textView: NSTextView,
-                      revision: UInt64, baseFontSize: Double = 13) -> Bool {
+                      revision: UInt64, baseFontSize: Double = 13, theme: AppTheme? = nil) -> Bool {
         guard batch.revision == revision, batch.range.length > 0, !textView.hasMarkedText(),
               let storage = textView.textStorage, NSMaxRange(batch.range) <= storage.length
         else { return false }
-        let size = CGFloat(baseFontSize)
-        let baseFont = NSFont.monospacedSystemFont(ofSize: size, weight: .regular)
-        let boldFont = NSFont.monospacedSystemFont(ofSize: size, weight: .semibold)
-        let isDark = textView.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        let baseColor = isDark
-            ? NSColor(srgbRed: 0.79, green: 0.82, blue: 0.85, alpha: 1)
-            : NSColor(srgbRed: 0.14, green: 0.16, blue: 0.18, alpha: 1)
-        let blue = isDark
-            ? NSColor(srgbRed: 0.47, green: 0.75, blue: 1.00, alpha: 1)
-            : NSColor(srgbRed: 0.03, green: 0.31, blue: 0.68, alpha: 1)
-        let purple = isDark
-            ? NSColor(srgbRed: 0.82, green: 0.66, blue: 1.00, alpha: 1)
-            : NSColor(srgbRed: 0.51, green: 0.31, blue: 0.87, alpha: 1)
-        let orange = isDark
-            ? NSColor(srgbRed: 1.00, green: 0.65, blue: 0.35, alpha: 1)
-            : NSColor(srgbRed: 0.59, green: 0.29, blue: 0.00, alpha: 1)
-        let green = isDark
-            ? NSColor(srgbRed: 0.49, green: 0.91, blue: 0.53, alpha: 1)
-            : NSColor(srgbRed: 0.10, green: 0.50, blue: 0.22, alpha: 1)
-        let pink = isDark
-            ? NSColor(srgbRed: 1.00, green: 0.48, blue: 0.45, alpha: 1)
-            : NSColor(srgbRed: 0.81, green: 0.13, blue: 0.18, alpha: 1)
-        let teal = isDark
-            ? NSColor(srgbRed: 0.35, green: 0.82, blue: 0.85, alpha: 1)
-            : NSColor(srgbRed: 0.00, green: 0.45, blue: 0.48, alpha: 1)
-
-        let base: [NSAttributedString.Key: Any] = [.font: baseFont, .foregroundColor: baseColor]
+        let resolvedTheme: AppTheme
+        if let theme {
+            resolvedTheme = theme
+        } else {
+            let isDark = textView.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            resolvedTheme = isDark ? .githubDark : .githubLight
+        }
+        let palette = palette(theme: resolvedTheme, fontSize: baseFontSize)
+        let baseFont = palette.baseFont
+        let boldFont = palette.boldFont
+        let baseColor = palette.baseColor
+        let base = palette.baseAttributes
         if batch.spans.isEmpty {
             var effective = NSRange()
             let attributes = storage.attributes(at: batch.range.location, effectiveRange: &effective)
@@ -67,14 +96,14 @@ enum MarkdownSyntaxHighlighter {
             let color: NSColor
             switch span.style {
             case .heading:
-                color = blue
+                color = palette.blue
                 storage.addAttribute(.font, value: boldFont, range: span.range)
-            case .purple: color = purple
-            case .list: color = orange
-            case .green: color = green
-            case .code: color = pink
-            case .link: color = blue
-            case .table: color = teal
+            case .purple: color = palette.purple
+            case .list: color = palette.orange
+            case .green: color = palette.green
+            case .code: color = palette.pink
+            case .link: color = resolvedTheme.syntax.link.nsColor
+            case .table: color = palette.teal
             }
             storage.addAttribute(.foregroundColor, value: color, range: span.range)
         }

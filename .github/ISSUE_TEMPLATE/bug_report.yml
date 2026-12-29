@@ -1,0 +1,51 @@
+name: Bug 反馈
+description: 报告 Mermark 的崩溃、渲染异常或功能缺陷
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: 问题描述
+      description: 简洁描述遇到的问题和预期行为。
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      placeholder: |
+        1. 打开某个 Markdown 文档
+        2. 执行某项操作
+        3. 观察到的结果
+    validations:
+      required: true
+  - type: input
+    id: app_version
+    attributes:
+      label: Mermark 版本
+      placeholder: 例如：v0.3.0 (8)
+    validations:
+      required: true
+  - type: input
+    id: macos_version
+    attributes:
+      label: macOS 版本
+      placeholder: 例如：macOS 15.3
+    validations:
+      required: true
+  - type: dropdown
+    id: arch
+    attributes:
+      label: 芯片架构
+      options:
+        - Apple Silicon (arm64)
+        - Intel (x86_64)
+        - 不确定
+    validations:
+      required: true
+  - type: textarea
+    id: sample
+    attributes:
+      label: 示例 Markdown / 截图 / 日志
+      description: 如果问题和特定 Markdown 或 Mermaid 内容有关，请贴出最小复现片段。

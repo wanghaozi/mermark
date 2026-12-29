@@ -1,6 +1,18 @@
 import AppKit
 import SwiftUI
 
+@MainActor
+private final class CursorState: ObservableObject {
+    @Published var position = CursorPosition()
+}
+
+@MainActor
+private final class EditorWindowModel: ObservableObject {
+    let analysis = DocumentAnalysis()
+    let cursorState = CursorState()
+    let editorScrollController = EditorScrollController()
+}
+
 struct EditorWindow: View {
     @Binding var document: MarkdownDocument
     let fileURL: URL?
@@ -8,16 +20,14 @@ struct EditorWindow: View {
     @ObservedObject var recentDocuments: RecentDocumentsStore
 
     @EnvironmentObject private var layoutStore: WindowLayoutStore
-    @StateObject private var analysis = DocumentAnalysis()
-    @State private var cursor = CursorPosition()
+    @EnvironmentObject private var themeManager: ThemeManager
+    @StateObject private var model = EditorWindowModel()
     @State private var headingNavigationRequest: HeadingNavigationRequest?
-    @State private var editorScrollController = EditorScrollController()
-    @State private var selectedHeadingID: String?
-    @State private var hoveredHeadingID: String?
+    @State private var showThemePopover = false
     @StateObject private var previewController = PreviewController()
 
-    private var outline: [OutlineItem] {
-        analysis.snapshot.headings
+    private var activeTheme: AppTheme {
+        themeManager.activeTheme
     }
 
     private var fileName: String {
@@ -28,28 +38,34 @@ struct EditorWindow: View {
         fileURL?.deletingLastPathComponent()
     }
 
-    private var wordCount: Int {
-        analysis.snapshot.wordCount
-    }
-
     var body: some View {
         editorInterface
         .frame(minWidth: 760, minHeight: 520)
+        .allowsHitTesting(previewController.diagramOverlay == nil)
+        .accessibilityHidden(previewController.diagramOverlay != nil)
+        .overlay {
+            if let viewer = previewController.diagramOverlay {
+                DiagramOverlayView(controller: viewer)
+                    .id(ObjectIdentifier(viewer))
+            }
+        }
         .background {
-            WindowAccessor { window in
+            WindowAccessor(preferredColorScheme: themeManager.preferredColorScheme) { window in
                 guard let window else { return }
                 WindowLayoutStore.shared.applyLastLayoutToWindow(window)
             }
         }
+        .preferredColorScheme(themeManager.preferredColorScheme)
         .navigationTitle(fileName)
+        .focusedSceneValue(\.editorCommandsAvailable, previewController.diagramOverlay == nil)
         .onAppear {
             rememberFileIfNeeded()
-            analysis.observe(text: document.text, changeID: document.changeID)
+            model.analysis.observe(text: document.text, changeID: document.changeID)
         }
         .onChange(of: document.changeID) { _ in
-            analysis.observe(text: document.text, changeID: document.changeID)
+            model.analysis.observe(text: document.text, changeID: document.changeID)
         }
-        .onDisappear { analysis.cancel() }
+        .onDisappear { model.analysis.cancel() }
         .onChange(of: fileURL) { _ in
             rememberFileIfNeeded()
         }
@@ -59,8 +75,14 @@ struct EditorWindow: View {
         VStack(spacing: 0) {
             HSplitView {
                 if layoutStore.showSidebar {
-                    sidebar
-                        .frame(minWidth: 176, idealWidth: 206, maxWidth: 480)
+                    EditorSidebarView(
+                        analysis: model.analysis,
+                        theme: activeTheme,
+                        fileName: fileName,
+                        fileURL: fileURL,
+                        onNavigate: requestHeadingNavigation(to:)
+                    )
+                    .frame(minWidth: 176, idealWidth: 206, maxWidth: 480)
                 }
 
                 content
@@ -68,26 +90,30 @@ struct EditorWindow: View {
             }
 
             Divider()
-            statusBar
+            EditorStatusBar(
+                analysis: model.analysis,
+                cursorState: model.cursorState,
+                theme: activeTheme,
+                showsCursorPosition: layoutStore.viewMode != .preview,
+                onOpenThemePicker: { showThemePopover.toggle() }
+            )
         }
         .toolbar {
             ToolbarItemGroup(placement: .navigation) {
+                Button {
+                    HomeWindowController.shared.show()
+                } label: {
+                    Label("首页", systemImage: "house")
+                }
+                .accessibilityLabel("首页")
+                .help("打开首页")
+
                 Button {
                     layoutStore.showSidebar.toggle()
                 } label: {
                     Label("侧栏", systemImage: "sidebar.left")
                 }
-                .help(layoutStore.showSidebar ? "隐藏侧栏" : "显示侧栏")
-            }
-
-            ToolbarItem(placement: .principal) {
-                HStack(spacing: 7) {
-                    Image(systemName: "checkmark.seal.fill")
-                        .foregroundStyle(.green)
-                    Text("GitHub compatible")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
+                .help(layoutStore.showSidebar ? "隐藏侧栏（⌘L）" : "显示侧栏（⌘L）")
             }
 
             ToolbarItemGroup(placement: .primaryAction) {
@@ -99,7 +125,12 @@ struct EditorWindow: View {
                     }
                 }
                 .pickerStyle(.segmented)
-                .frame(width: 126)
+                .frame(width: 108)
+                .controlSize(.small)
+
+                if layoutStore.viewMode != .preview {
+                    lineWrappingControl
+                }
 
                 if layoutStore.viewMode != .editor {
                     Button {
@@ -109,6 +140,8 @@ struct EditorWindow: View {
                     }
                     .help("在预览页查找（⌘F）")
                 }
+
+                themePickerButton
 
                 Menu {
                     Button("导出 HTML…") {
@@ -148,16 +181,19 @@ struct EditorWindow: View {
 
     private var editor: some View {
         VStack(spacing: 0) {
-            editorPaneHeader
             MarkdownEditorView(
                 document: $document,
-                analysis: analysis,
-                cursor: $cursor,
+                analysis: model.analysis,
+                cursor: Binding(
+                    get: { model.cursorState.position },
+                    set: { model.cursorState.position = $0 }
+                ),
                 scrollRequest: $headingNavigationRequest,
-                scrollController: editorScrollController,
+                scrollController: model.editorScrollController,
                 fontSize: fontManager.editorFontSize,
                 lineWrappingEnabled: layoutStore.isLineWrappingEnabled,
                 isScrollSyncEnabled: layoutStore.viewMode == .split,
+                theme: activeTheme,
                 onSourceScroll: { position in
                     guard layoutStore.viewMode == .split else { return }
                     previewController.scrollToSourcePosition(position)
@@ -166,93 +202,88 @@ struct EditorWindow: View {
         }
     }
 
-    private var editorPaneHeader: some View {
-        HStack(spacing: 8) {
-            Text("EDITOR")
-                .fontWeight(.semibold)
-
-            Spacer(minLength: 0)
-
-            lineWrappingControl
-
-            Text("Markdown")
+    private var lineWrappingControl: some View {
+        Toggle(isOn: $layoutStore.isLineWrappingEnabled) {
+            Label("自动换行", systemImage: "text.word.spacing")
         }
-        .font(.caption2)
-        .foregroundStyle(.secondary)
-        .padding(.horizontal, 12)
-        .frame(height: 34)
-        .background(Color(nsColor: .controlBackgroundColor).opacity(0.55))
-        .overlay(alignment: .bottom) { Divider() }
+        .toggleStyle(.button)
+        .labelStyle(.iconOnly)
+        .help(layoutStore.isLineWrappingEnabled ? "关闭自动换行" : "开启自动换行")
+        .accessibilityValue(layoutStore.isLineWrappingEnabled ? "已开启" : "已关闭")
     }
 
-    private var lineWrappingControl: some View {
+    private var themePickerButton: some View {
         Button {
-            layoutStore.isLineWrappingEnabled.toggle()
+            showThemePopover.toggle()
         } label: {
-            Label("自动换行", systemImage: "text.word.spacing")
-                .font(.caption2.weight(.medium))
-                .foregroundStyle(
-                    layoutStore.isLineWrappingEnabled
-                        ? Color.accentColor
-                        : Color.secondary
-                )
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .background(
-                    RoundedRectangle(cornerRadius: 5)
-                        .fill(
-                            layoutStore.isLineWrappingEnabled
-                                ? Color.accentColor.opacity(0.14)
-                                : Color.primary.opacity(0.06)
-                        )
-                )
-                .overlay {
-                    RoundedRectangle(cornerRadius: 5)
-                        .stroke(
-                            layoutStore.isLineWrappingEnabled
-                                ? Color.accentColor.opacity(0.4)
-                                : Color.secondary.opacity(0.25),
-                            lineWidth: 1
-                        )
-                }
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(activeTheme.accent.color)
+                    .frame(width: 8, height: 8)
+                Image(systemName: "paintpalette")
+            }
         }
-        .buttonStyle(.plain)
-        .help(
-            layoutStore.isLineWrappingEnabled
-                ? "关闭自动换行"
-                : "开启自动换行"
-        )
-        .accessibilityLabel("自动换行")
-        .accessibilityValue(
-            layoutStore.isLineWrappingEnabled
-                ? "已开启"
-                : "已关闭"
-        )
-        .accessibilityAddTraits(
-            layoutStore.isLineWrappingEnabled
-                ? .isSelected
-                : []
-        )
+        .help("切换皮肤与外观（\(activeTheme.name)）")
+        .accessibilityLabel("切换皮肤")
+        .accessibilityValue(activeTheme.name)
+        .popover(isPresented: $showThemePopover, arrowEdge: .bottom) {
+            ThemePickerPopover()
+                .environmentObject(themeManager)
+        }
     }
 
     private var preview: some View {
         VStack(spacing: 0) {
-            paneHeader("PREVIEW", trailing: "GFM + Mermaid")
             PreviewWebView(
                 document: document,
                 baseDirectory: baseDirectory,
                 fontSize: fontManager.editorFontSize,
+                theme: activeTheme,
+                isThemePreview: themeManager.isPreviewing,
                 controller: previewController,
                 isScrollSyncEnabled: layoutStore.viewMode == .split,
                 onSourceScroll: { position in
                     guard layoutStore.viewMode == .split else { return }
-                    editorScrollController.scroll(to: position)
+                    model.editorScrollController.scroll(to: position)
                 }
             )
         }
     }
 
-    private var sidebar: some View {
+    private func requestHeadingNavigation(to item: OutlineItem) {
+        guard model.analysis.snapshot.revision == model.analysis.revision else { return }
+        let request = HeadingNavigationRequest(line: item.line, title: item.title)
+        DispatchQueue.main.async {
+            headingNavigationRequest = request
+            previewController.scrollToHeading(line: item.line, title: item.title)
+        }
+    }
+
+    private var exportBaseName: String {
+        let candidate = fileURL?.deletingPathExtension().lastPathComponent ?? "Mermark Document"
+        return candidate.isEmpty ? "Mermark Document" : candidate
+    }
+}
+
+private struct EditorSidebarView: View {
+    @ObservedObject var analysis: DocumentAnalysis
+    @EnvironmentObject private var layoutStore: WindowLayoutStore
+    @State private var selectedHeadingID: String?
+
+    let theme: AppTheme
+    let fileName: String
+    let fileURL: URL?
+    let onNavigate: (OutlineItem) -> Void
+
+    private var outline: [OutlineItem] {
+        analysis.snapshot.headings
+    }
+
+    private var outlineTitleColor: Color {
+        theme.outlineTitle.color
+    }
+
+    var body: some View {
         VStack(spacing: 0) {
             Picker("侧栏", selection: $layoutStore.sidebarSection) {
                 ForEach(SidebarSection.allCases) { section in
@@ -260,9 +291,9 @@ struct EditorWindow: View {
                 }
             }
             .pickerStyle(.segmented)
-            .padding(10)
-
-            Divider()
+            .controlSize(.small)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
 
             if layoutStore.sidebarSection == .outline {
                 if outline.isEmpty {
@@ -284,7 +315,18 @@ struct EditorWindow: View {
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 2) {
                             ForEach(outline) { item in
-                                outlineRow(item)
+                                OutlineRowView(
+                                    item: item,
+                                    isSelected: selectedHeadingID == item.id,
+                                    titleColor: outlineTitleColor,
+                                    accentColor: theme.accent.color
+                                ) {
+                                    guard analysis.snapshot.revision == analysis.revision else { return }
+                                    withAnimation(.easeInOut(duration: 0.16)) {
+                                        selectedHeadingID = item.id
+                                    }
+                                    onNavigate(item)
+                                }
                             }
                         }
                         .padding(.vertical, 6)
@@ -311,8 +353,9 @@ struct EditorWindow: View {
 
                     Divider()
 
+                    LabeledContent("编码", value: "UTF-8 · LF")
                     LabeledContent("字符", value: "\(analysis.snapshot.characterCount)")
-                    LabeledContent("词数", value: "\(wordCount)")
+                    LabeledContent("词数", value: "\(analysis.snapshot.wordCount)")
                     LabeledContent("标题", value: "\(outline.count)")
                     Spacer()
                 }
@@ -320,54 +363,32 @@ struct EditorWindow: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(.bar)
+        .background(theme.sidebarBackground.color)
     }
+}
 
-    private var statusBar: some View {
-        HStack(spacing: 16) {
-            Text("UTF-8")
-            Text("LF")
-            Text("\(wordCount) words")
-            Text("Ln \(cursor.line), Col \(cursor.column)")
-            Spacer()
-            Label("Mermaid Ready", systemImage: "checkmark.circle.fill")
-                .foregroundStyle(.green)
-        }
-        .font(.caption2)
-        .foregroundStyle(.secondary)
-        .padding(.horizontal, 10)
-        .frame(height: 27)
-        .background(.bar)
-    }
+private struct OutlineRowView: View {
+    let item: OutlineItem
+    let isSelected: Bool
+    let titleColor: Color
+    let accentColor: Color
+    let action: () -> Void
 
-    private func requestHeadingNavigation(to item: OutlineItem) {
-        guard analysis.snapshot.revision == analysis.revision else { return }
-        let request = HeadingNavigationRequest(line: item.line, title: item.title)
-        withAnimation(.easeInOut(duration: 0.16)) {
-            selectedHeadingID = item.id
-        }
-        DispatchQueue.main.async {
-            headingNavigationRequest = request
-            previewController.scrollToHeading(line: item.line, title: item.title)
-        }
-    }
+    @State private var isHovered = false
 
-    private func outlineRow(_ item: OutlineItem) -> some View {
-        let isSelected = selectedHeadingID == item.id
-        let isHovered = hoveredHeadingID == item.id
-        let indentation = CGFloat(max(0, item.level - 1)) * 10 + 5
+    var body: some View {
+        let indentation = CGFloat(item.level - 1) * 16 + 5
+        let titleWeight: Font.Weight = item.level == 1 ? .semibold : (isSelected ? .medium : .regular)
 
-        return Button {
-            requestHeadingNavigation(to: item)
-        } label: {
+        Button(action: action) {
             HStack(spacing: 8) {
                 Capsule()
-                    .fill(isSelected ? Color.accentColor : Color.clear)
+                    .fill(isSelected ? accentColor : Color.clear)
                     .frame(width: 3)
 
                 Text(item.title)
-                    .font(.system(size: 13, weight: isSelected ? .medium : .regular))
-                    .foregroundStyle(isSelected ? .primary : .secondary)
+                    .font(.system(size: 13, weight: titleWeight))
+                    .foregroundStyle(titleColor)
                     .lineLimit(1)
 
                 Spacer(minLength: 0)
@@ -380,7 +401,7 @@ struct EditorWindow: View {
                 RoundedRectangle(cornerRadius: 5)
                     .fill(
                         isSelected
-                            ? Color.accentColor.opacity(0.14)
+                            ? accentColor.opacity(0.14)
                             : isHovered
                                 ? Color.primary.opacity(0.06)
                                 : Color.clear
@@ -392,42 +413,91 @@ struct EditorWindow: View {
         .buttonStyle(.plain)
         .help("第 \(item.line) 行")
         .onHover { isHovering in
-            hoveredHeadingID = isHovering ? item.id : nil
+            isHovered = isHovering
         }
         .accessibilityAddTraits(isSelected ? .isSelected : [])
-        .animation(.easeInOut(duration: 0.16), value: selectedHeadingID)
-        .animation(.easeInOut(duration: 0.12), value: hoveredHeadingID)
     }
+}
 
-    private func paneHeader(_ title: String, trailing: String) -> some View {
-        HStack {
-            Text(title)
-                .fontWeight(.semibold)
+private struct EditorStatusBar: View {
+    @ObservedObject var analysis: DocumentAnalysis
+    @ObservedObject var cursorState: CursorState
+    let theme: AppTheme
+    let showsCursorPosition: Bool
+    let onOpenThemePicker: () -> Void
+
+    var body: some View {
+        HStack(spacing: 14) {
+            Text("\(analysis.snapshot.characterCount) 字符")
+            if showsCursorPosition {
+                Text("行 \(cursorState.position.line)，列 \(cursorState.position.column)")
+            }
             Spacer()
-            Text(trailing)
+
+            Button(action: onOpenThemePicker) {
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(theme.accent.color)
+                        .frame(width: 7, height: 7)
+                    Text(theme.name)
+                    if theme.isGitHubCompatible {
+                        Text("· GitHub 兼容")
+                            .opacity(0.8)
+                    }
+                }
+                .padding(.horizontal, 7)
+                .padding(.vertical, 2)
+                .background(theme.hover.color.opacity(0.75), in: Capsule())
+                .overlay(
+                    Capsule()
+                        .strokeBorder(theme.border.color.opacity(0.65), lineWidth: 0.5)
+                )
+            }
+            .buttonStyle(.plain)
+            .help("点击切换皮肤")
         }
         .font(.caption2)
-        .foregroundStyle(.secondary)
-        .padding(.horizontal, 12)
-        .frame(height: 34)
-        .background(Color(nsColor: .controlBackgroundColor).opacity(0.55))
-        .overlay(alignment: .bottom) { Divider() }
-    }
-
-    private var exportBaseName: String {
-        let candidate = fileURL?.deletingPathExtension().lastPathComponent ?? "Mermark Document"
-        return candidate.isEmpty ? "Mermark Document" : candidate
+        .foregroundStyle(theme.mutedText.color)
+        .padding(.horizontal, 10)
+        .frame(height: 24)
+        .background(theme.statusBarBackground.color)
     }
 }
 
 private struct WindowAccessor: NSViewRepresentable {
+    let preferredColorScheme: ColorScheme?
     let onResolve: (NSWindow?) -> Void
 
     func makeNSView(context: Context) -> NSView {
         let view = NSView()
-        DispatchQueue.main.async { onResolve(view.window) }
+        DispatchQueue.main.async {
+            applyAppearance(to: view.window)
+            onResolve(view.window)
+        }
         return view
     }
 
-    func updateNSView(_ nsView: NSView, context: Context) {}
+    func updateNSView(_ nsView: NSView, context: Context) {
+        DispatchQueue.main.async {
+            applyAppearance(to: nsView.window)
+        }
+    }
+
+    private func applyAppearance(to window: NSWindow?) {
+        guard let window else { return }
+        let target: NSAppearance?
+        switch preferredColorScheme {
+        case .light:
+            target = NSAppearance(named: .aqua)
+        case .dark:
+            target = NSAppearance(named: .darkAqua)
+        case nil:
+            target = nil
+        @unknown default:
+            target = nil
+        }
+        if window.appearance?.name != target?.name {
+            window.appearance = target
+        }
+    }
 }

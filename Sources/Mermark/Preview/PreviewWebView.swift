@@ -3,21 +3,29 @@ import SwiftUI
 import WebKit
 import UniformTypeIdentifiers
 
+extension WKWebsiteDataStore {
+    @MainActor
+    static let mermarkNonPersistent = WKWebsiteDataStore.nonPersistent()
+}
+
 struct PreviewWebView: NSViewRepresentable {
+    @AppStorage("mermaidShowsGrid") private var showsDiagramGrid = false
     let document: MarkdownDocument
     let baseDirectory: URL?
     let fontSize: Double
+    var theme: AppTheme = .githubLight
+    var isThemePreview: Bool = false
     let controller: PreviewController
     let isScrollSyncEnabled: Bool
     let onSourceScroll: ((SourceScrollPosition) -> Void)?
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(controller: controller)
+        Coordinator(controller: controller, showsDiagramGrid: $showsDiagramGrid)
     }
 
     func makeNSView(context: Context) -> WKWebView {
         let configuration = WKWebViewConfiguration()
-        configuration.websiteDataStore = .nonPersistent()
+        configuration.websiteDataStore = .mermarkNonPersistent
         configuration.defaultWebpagePreferences.allowsContentJavaScript = true
         configuration.setURLSchemeHandler(context.coordinator.resourceHandler, forURLScheme: "mermark-resource")
         configuration.userContentController.add(context.coordinator, name: "mermark")
@@ -29,6 +37,8 @@ struct PreviewWebView: NSViewRepresentable {
         context.coordinator.webView = webView
         context.coordinator.requestPreview(document, baseDirectory: baseDirectory)
         context.coordinator.pendingFontSize = fontSize
+        context.coordinator.pendingTheme = theme
+        context.coordinator.pendingThemeIsPreview = isThemePreview
         context.coordinator.setScrollSyncEnabled(isScrollSyncEnabled)
         context.coordinator.onSourceScroll = onSourceScroll
         controller.attach(webView, renderQueue: context.coordinator.renderQueue)
@@ -54,18 +64,30 @@ struct PreviewWebView: NSViewRepresentable {
             context.coordinator.pendingFontSize = fontSize
         }
 
+        let themeChanged = context.coordinator.pendingTheme.id != theme.id
+        context.coordinator.pendingTheme = theme
+        context.coordinator.pendingThemeIsPreview = isThemePreview
+
         context.coordinator.setScrollSyncEnabled(isScrollSyncEnabled)
         context.coordinator.onSourceScroll = onSourceScroll
 
         if fontSizeChanged {
             context.coordinator.applyFontSize(fontSize)
         }
+        if themeChanged || context.coordinator.appliedThemeID != theme.id {
+            context.coordinator.applyTheme(theme, isPreview: isThemePreview)
+        }
+        context.coordinator.applyDiagramGrid(showsDiagramGrid)
     }
 
     static func dismantleNSView(_ webView: WKWebView, coordinator: Coordinator) {
-        coordinator.renderQueue.pageDidStart()
-        coordinator.renderQueue.pageDidFail("预览窗口已关闭。")
+        coordinator.controller.diagramOverlay?.close()
+        webView.stopLoading()
+        coordinator.renderQueue.invalidate()
         coordinator.controller.detach(webView)
+        coordinator.onSourceScroll = nil
+        coordinator.resourceHandler.baseDirectory = nil
+        (webView as? MermarkPreviewWebView)?.findController = nil
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "mermark")
         webView.navigationDelegate = nil
     }
@@ -74,20 +96,33 @@ struct PreviewWebView: NSViewRepresentable {
     final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         weak var webView: WKWebView?
         let controller: PreviewController
+        let showsDiagramGrid: Binding<Bool>
+        var appliedDiagramGrid: Bool?
         let resourceHandler = LocalResourceSchemeHandler()
         let renderQueue = PreviewRenderQueue()
         var pendingBaseDirectory: URL?
         var pendingFontSize: Double = 13
+        var pendingTheme: AppTheme = .githubLight
+        var pendingThemeIsPreview = false
+        var appliedThemeID: AppThemeID?
         private var currentNavigation: WKNavigation?
         private var isReady: Bool { renderQueue.isReady }
         private(set) var isScrollSyncEnabled = false
         private var appliedScrollSync: Bool?
         var onSourceScroll: ((SourceScrollPosition) -> Void)?
 
-        init(controller: PreviewController) {
+        init(controller: PreviewController, showsDiagramGrid: Binding<Bool>) {
             self.controller = controller
+            self.showsDiagramGrid = showsDiagramGrid
             super.init()
             configureRenderQueue()
+        }
+
+        func applyDiagramGrid(_ visible: Bool) {
+            controller.diagramOverlay?.setGrid(visible)
+            guard let webView, isReady, appliedDiagramGrid != visible else { return }
+            appliedDiagramGrid = visible
+            webView.evaluateJavaScript("window.mermarkSetDiagramGrid(\(visible))")
         }
 
         func requestPreview(_ document: MarkdownDocument, baseDirectory: URL?) {
@@ -105,6 +140,7 @@ struct PreviewWebView: NSViewRepresentable {
                 // a JSON-encoded JavaScript program from the document text.
                 Task { @MainActor [weak self, weak webView] in
                     guard let self, let webView, renderQueue.isLatest(ticket) else { return }
+                    controller.diagramOverlay?.close()
                     resourceHandler.baseDirectory = request.baseDirectory
                     do {
                         _ = try await webView.callAsyncJavaScript(
@@ -138,6 +174,10 @@ struct PreviewWebView: NSViewRepresentable {
             renderQueue.pageDidBecomeReady()
             applyScrollSync()
             applyFontSize(pendingFontSize)
+            appliedThemeID = nil
+            applyTheme(pendingTheme, isPreview: pendingThemeIsPreview)
+            appliedDiagramGrid = nil
+            applyDiagramGrid(showsDiagramGrid.wrappedValue)
         }
 
         func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
@@ -176,6 +216,25 @@ struct PreviewWebView: NSViewRepresentable {
             }
         }
 
+        func applyTheme(_ theme: AppTheme, isPreview: Bool) {
+            controller.diagramOverlay?.setTheme(theme)
+            guard let webView, isReady, appliedThemeID != theme.id else { return }
+            appliedThemeID = theme.id
+            Task { @MainActor [weak webView] in
+                guard let webView else { return }
+                do {
+                    _ = try await webView.callAsyncJavaScript(
+                        "window.mermarkSetTheme?.(theme, { isPreview })",
+                        arguments: ["theme": theme.previewPayload, "isPreview": isPreview],
+                        in: nil,
+                        contentWorld: .page
+                    )
+                } catch {
+                    NSLog("Mermark theme update failed: %@", error.localizedDescription)
+                }
+            }
+        }
+
         func userContentController(
             _ userContentController: WKUserContentController,
             didReceive message: WKScriptMessage
@@ -187,6 +246,26 @@ struct PreviewWebView: NSViewRepresentable {
             else { return }
 
             switch action {
+            case "openDiagram":
+                guard let svg = body["svg"] as? String, let webView else { return }
+                controller.diagramOverlay?.close()
+                let viewer = DiagramOverlayController(
+                    source: webView,
+                    svg: svg,
+                    number: (body["number"] as? Int) ?? 1,
+                    showsGrid: showsDiagramGrid.wrappedValue,
+                    theme: pendingTheme
+                )
+                viewer.onGridChange = { [weak self] visible in
+                    self?.showsDiagramGrid.wrappedValue = visible
+                    self?.applyDiagramGrid(visible)
+                }
+                viewer.onClose = { [weak self] in self?.controller.diagramOverlay = nil }
+                controller.diagramOverlay = viewer
+            case "setDiagramGrid":
+                guard let visible = body["visible"] as? Bool else { return }
+                appliedDiagramGrid = visible
+                showsDiagramGrid.wrappedValue = visible
             case "previewRendering", "previewRendered", "previewError":
                 guard let revision = body["revision"] as? Int, let pageID = body["pageID"] as? String else { return }
                 let ticket = PreviewRenderQueue.Ticket(revision: revision, pageID: pageID)
@@ -324,6 +403,9 @@ private final class MermarkPreviewWebView: WKWebView {
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         let key = event.charactersIgnoringModifiers?.lowercased()
+        if EditorCommands.performKeyEquivalentBeforePreview(event) {
+            return true
+        }
         if modifiers.contains(.command), key == "f" {
             findController?.showFind()
             return true

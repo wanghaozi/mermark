@@ -11,7 +11,9 @@ LAYOUT_CHECK_BINARY="${PROJECT_DIR}/.build/layout-store-check"
 cd "${PROJECT_DIR}"
 mkdir -p "${MODULE_CACHE_DIR}"
 
-if [[ -d "/Library/Developer/CommandLineTools/SDKs/MacOSX15.4.sdk" ]] && [[ "$(xcode-select -p)" == "/Library/Developer/CommandLineTools" ]]; then
+if [[ -n "${SDKROOT:-}" ]]; then
+  SDK_PATH="${SDKROOT}"
+elif [[ -d "/Library/Developer/CommandLineTools/SDKs/MacOSX15.4.sdk" ]] && [[ "$(xcode-select -p)" == "/Library/Developer/CommandLineTools" ]]; then
   SDK_PATH="/Library/Developer/CommandLineTools/SDKs/MacOSX15.4.sdk"
 else
   SDK_PATH="$(xcrun --sdk macosx --show-sdk-path)"
@@ -19,6 +21,7 @@ fi
 
 echo "Checking JavaScript and app metadata…"
 node --check Sources/Mermark/Resources/preview.js
+node --check Sources/Mermark/Resources/diagrams.js
 plutil -lint App/Info.plist
 
 echo "Checking Markdown outline parser…"
@@ -37,6 +40,7 @@ echo "Checking Markdown syntax highlighting…"
   "CLANG_MODULE_CACHE_PATH=${MODULE_CACHE_DIR}" \
   swiftc \
   -parse-as-library \
+  Sources/Mermark/Model/AppTheme.swift \
   Sources/Mermark/Editor/HighlightScanner.swift \
   Sources/Mermark/Editor/MarkdownSyntaxHighlighter.swift \
   Tests/SyntaxHighlighterCheck/main.swift \
@@ -63,7 +67,7 @@ echo "Checking EditorLifecycleCheck…"
 env SDKROOT="$SDK_PATH" CLANG_MODULE_CACHE_PATH="$MODULE_CACHE_DIR" \
   swiftc -swift-version 6 -parse-as-library \
   Sources/Mermark/Document/MarkdownDocument.swift \
-  Sources/Mermark/Model/{EditorModels,LineIndex,DocumentAnalysis}.swift \
+  Sources/Mermark/Model/{AppTheme,EditorModels,LineIndex,DocumentAnalysis}.swift \
   Sources/Mermark/Editor/{MarkdownEditorView,HighlightScanner,MarkdownSyntaxHighlighter}.swift \
   Tests/EditorLifecycleCheck/main.swift -o "$PROJECT_DIR/.build/editor-lifecycle-check"
 "$PROJECT_DIR/.build/editor-lifecycle-check"
@@ -86,6 +90,34 @@ echo "Checking window layout persistence…"
   Tests/LayoutStoreCheck/main.swift \
   -o "${LAYOUT_CHECK_BINARY}"
 "${LAYOUT_CHECK_BINARY}"
+
+echo "Checking theme store and syntax palettes…"
+/usr/bin/env \
+  "SDKROOT=${SDK_PATH}" \
+  "CLANG_MODULE_CACHE_PATH=${MODULE_CACHE_DIR}" \
+  swiftc \
+  -swift-version 6 \
+  -parse-as-library \
+  Sources/Mermark/Model/AppTheme.swift \
+  Sources/Mermark/App/ThemeManager.swift \
+  Sources/Mermark/Editor/HighlightScanner.swift \
+  Sources/Mermark/Editor/MarkdownSyntaxHighlighter.swift \
+  Tests/ThemeStoreCheck/main.swift \
+  -o "${PROJECT_DIR}/.build/theme-store-check"
+"${PROJECT_DIR}/.build/theme-store-check"
+
+echo "Checking update manager…"
+/usr/bin/env \
+  "SDKROOT=${SDK_PATH}" \
+  "CLANG_MODULE_CACHE_PATH=${MODULE_CACHE_DIR}" \
+  swiftc \
+  -swift-version 6 \
+  -parse-as-library \
+  Sources/Mermark/Model/AppUpdateModels.swift \
+  Sources/Mermark/App/UpdateManager.swift \
+  Tests/UpdateManagerCheck/main.swift \
+  -o "${PROJECT_DIR}/.build/update-manager-check"
+"${PROJECT_DIR}/.build/update-manager-check"
 
 echo "Building application bundle…"
 "${SCRIPT_DIR}/build-app.sh"
