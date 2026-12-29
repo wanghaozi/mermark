@@ -14,6 +14,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 jobs:
   release:
     runs-on: macos-15
@@ -73,12 +77,49 @@ jobs:
               "> 或前往「系统设置 → 隐私与安全性」点击「仍要打开」。"
           } > "${NOTES_FILE}"
 
+      - name: Determine whether release is latest
+        run: |
+          python3 - <<'PY'
+          import os, re, subprocess
+
+          version_str = os.environ["VERSION"]
+          stable_re = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)$")
+
+          m = stable_re.match(version_str)
+          if not m:
+              make_latest = False
+          else:
+              current = tuple(int(p) for p in m.groups())
+              out = subprocess.check_output(
+                  ["git", "ls-remote", "--tags", "--refs", "origin", "refs/tags/v*"],
+                  text=True,
+              )
+              highest = current
+              for line in out.splitlines():
+                  parts = line.split("\t", 1)
+                  if len(parts) != 2:
+                      continue
+                  tag = parts[1].removeprefix("refs/tags/")
+                  tm = stable_re.match(tag)
+                  if tm:
+                      parsed = tuple(int(p) for p in tm.groups())
+                      if parsed > highest:
+                          highest = parsed
+              make_latest = current >= highest
+
+          value = "true" if make_latest else "false"
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as f:
+              f.write(f"MAKE_LATEST={value}\n")
+          print(f"Resolved MAKE_LATEST={value} for version {version_str}")
+          PY
+
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.TAG_NAME }}
           name: Mermark ${{ env.TAG_NAME }}
           body_path: build/RELEASE_NOTES.md
+          make_latest: ${{ env.MAKE_LATEST }}
           files: |
             build/Mermark-${{ env.VERSION }}-macos-arm64.zip
             build/Mermark-${{ env.VERSION }}-macos-x86_64.zip
