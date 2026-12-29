@@ -80,7 +80,7 @@ struct UpdatePromptView: View {
                         .font(.title3.weight(.semibold))
 
                     HStack(spacing: 8) {
-                        Text("当前版本 \(update.currentVersion)")
+                        Text("当前版本 \(update.currentVersion) (\(updateManager.currentBuildArchitecture.shortLabel))")
                         if let date = update.publishedDateText {
                             Text("·")
                             Text("发布于 \(date)")

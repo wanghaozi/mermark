@@ -5,13 +5,17 @@ SCRIPT_DIR="${0:A:h}"
 PROJECT_DIR="${SCRIPT_DIR:h}"
 OUTPUT_DIR="${PROJECT_DIR}/build"
 APP_DIR="${OUTPUT_DIR}/Mermark.app"
-ARM_APP_DIR="${OUTPUT_DIR}/Mermark-arm64.app"
-INTEL_APP_DIR="${OUTPUT_DIR}/Mermark-x86_64.app"
-UNIVERSAL_APP_DIR="${OUTPUT_DIR}/Mermark-universal.app"
+STAGE_DIR="${PROJECT_DIR}/.build/release-stage"
+ARM_STAGE_APP="${STAGE_DIR}/arm64/Mermark.app"
+INTEL_STAGE_APP="${STAGE_DIR}/x86_64/Mermark.app"
+LEGACY_ARM_APP_DIR="${OUTPUT_DIR}/Mermark-arm64.app"
+LEGACY_INTEL_APP_DIR="${OUTPUT_DIR}/Mermark-x86_64.app"
+LEGACY_UNIVERSAL_APP_DIR="${OUTPUT_DIR}/Mermark-universal.app"
 
 cd "${PROJECT_DIR}"
 
 APP_VERSION="$(plutil -extract CFBundleShortVersionString raw -o - "${PROJECT_DIR}/App/Info.plist")"
+APP_BUILD="$(plutil -extract CFBundleVersion raw -o - "${PROJECT_DIR}/App/Info.plist")"
 if [[ -n "${MERMARK_EXPECT_VERSION:-}" && "${APP_VERSION}" != "${MERMARK_EXPECT_VERSION}" ]]; then
   echo "Version mismatch: Info.plist has ${APP_VERSION}, expected ${MERMARK_EXPECT_VERSION}" >&2
   exit 1
@@ -79,12 +83,15 @@ fi
 build_app() {
   local output_app="$1"
   local executable="$2"
+  local arch_label="$3"
 
   rm -rf "${output_app}"
   mkdir -p "${output_app}/Contents/MacOS" "${output_app}/Contents/Resources"
 
   cp "${executable}" "${output_app}/Contents/MacOS/Mermark"
   cp "${PROJECT_DIR}/App/Info.plist" "${output_app}/Contents/Info.plist"
+  plutil -replace MermarkBuildArchitecture -string "${arch_label}" "${output_app}/Contents/Info.plist"
+  plutil -replace CFBundleGetInfoString -string "Mermark ${APP_VERSION} (${APP_BUILD}, ${arch_label})" "${output_app}/Contents/Info.plist"
   if [[ -f "${PROJECT_DIR}/App/AppIcon.icns" ]]; then
     cp "${PROJECT_DIR}/App/AppIcon.icns" "${output_app}/Contents/Resources/AppIcon.icns"
   fi
@@ -96,20 +103,19 @@ build_app() {
   fi
 }
 
-build_app "${ARM_APP_DIR}" "${ARM_BIN_DIR}/Mermark"
-build_app "${INTEL_APP_DIR}" "${INTEL_BIN_DIR}/Mermark"
-build_app "${APP_DIR}" "${UNIVERSAL_BINARY}"
-
-rm -rf "${UNIVERSAL_APP_DIR}"
-cp -R "${APP_DIR}" "${UNIVERSAL_APP_DIR}"
+rm -rf "${STAGE_DIR}" "${LEGACY_ARM_APP_DIR}" "${LEGACY_INTEL_APP_DIR}" "${LEGACY_UNIVERSAL_APP_DIR}"
+build_app "${ARM_STAGE_APP}" "${ARM_BIN_DIR}/Mermark" "arm64"
+build_app "${INTEL_STAGE_APP}" "${INTEL_BIN_DIR}/Mermark" "x86_64"
+build_app "${APP_DIR}" "${UNIVERSAL_BINARY}" "universal"
 
 ARM_ZIP="${OUTPUT_DIR}/Mermark-${APP_VERSION}-macos-arm64.zip"
 INTEL_ZIP="${OUTPUT_DIR}/Mermark-${APP_VERSION}-macos-x86_64.zip"
 UNIVERSAL_ZIP="${OUTPUT_DIR}/Mermark-${APP_VERSION}-macos-universal.zip"
 rm -f "${ARM_ZIP}" "${INTEL_ZIP}" "${UNIVERSAL_ZIP}"
-ditto -c -k --sequesterRsrc --keepParent "${ARM_APP_DIR}" "${ARM_ZIP}"
-ditto -c -k --sequesterRsrc --keepParent "${INTEL_APP_DIR}" "${INTEL_ZIP}"
-ditto -c -k --sequesterRsrc --keepParent "${UNIVERSAL_APP_DIR}" "${UNIVERSAL_ZIP}"
+ditto -c -k --sequesterRsrc --keepParent "${ARM_STAGE_APP}" "${ARM_ZIP}"
+ditto -c -k --sequesterRsrc --keepParent "${INTEL_STAGE_APP}" "${INTEL_ZIP}"
+ditto -c -k --sequesterRsrc --keepParent "${APP_DIR}" "${UNIVERSAL_ZIP}"
+rm -rf "${STAGE_DIR}"
 
 SHA_FILE="${OUTPUT_DIR}/SHA256SUMS.txt"
 (
@@ -121,9 +127,7 @@ SHA_FILE="${OUTPUT_DIR}/SHA256SUMS.txt"
     > "${SHA_FILE}"
 )
 
-echo "Created ${ARM_APP_DIR}"
-echo "Created ${INTEL_APP_DIR}"
-echo "Created ${UNIVERSAL_APP_DIR}"
+echo "Created ${APP_DIR}"
 echo "Created ${ARM_ZIP}"
 echo "Created ${INTEL_ZIP}"
 echo "Created ${UNIVERSAL_ZIP}"

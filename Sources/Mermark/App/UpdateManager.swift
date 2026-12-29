@@ -54,6 +54,7 @@ final class UpdateManager: ObservableObject {
     private let architecture: AppArchitecture
     private let currentVersionProvider: () -> String
     private let currentBuildProvider: () -> String
+    private let buildArchitectureProvider: () -> BuildArchitecture
     private let nowProvider: () -> Date
     private let fetcher: DataFetcher
 
@@ -78,14 +79,36 @@ final class UpdateManager: ObservableObject {
         currentBuildProvider()
     }
 
+    var currentBuildArchitecture: BuildArchitecture {
+        buildArchitectureProvider()
+    }
+
+    var versionDisplayString: String {
+        BuildArchitecture.formatVersionDisplay(
+            version: currentVersionString,
+            build: currentBuildString,
+            architecture: currentBuildArchitecture
+        )
+    }
+
+    var aboutVersionField: String {
+        BuildArchitecture.aboutVersionLine(
+            build: currentBuildString,
+            architecture: currentBuildArchitecture
+        )
+    }
+
     init(
         defaults: UserDefaults = .standard,
         architecture: AppArchitecture = .current,
         currentVersionProvider: @escaping () -> String = {
-            Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.3.3"
+            Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.3.4"
         },
         currentBuildProvider: @escaping () -> String = {
             Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? ""
+        },
+        buildArchitectureProvider: @escaping () -> BuildArchitecture = {
+            BuildArchitecture.resolve(bundleValue: Bundle.main.infoDictionary?["MermarkBuildArchitecture"] as? String)
         },
         nowProvider: @escaping () -> Date = { Date() },
         fetcher: @escaping DataFetcher = { request in
@@ -96,6 +119,7 @@ final class UpdateManager: ObservableObject {
         self.architecture = architecture
         self.currentVersionProvider = currentVersionProvider
         self.currentBuildProvider = currentBuildProvider
+        self.buildArchitectureProvider = buildArchitectureProvider
         self.nowProvider = nowProvider
         self.fetcher = fetcher
 
@@ -247,7 +271,7 @@ final class UpdateManager: ObservableObject {
         let alert = NSAlert()
         alert.alertStyle = .informational
         alert.messageText = "当前已是最新版本"
-        alert.informativeText = "Mermark \(currentVersionString) 已是最新发布版本。"
+        alert.informativeText = "Mermark \(versionDisplayString) 已是最新发布版本。"
         alert.addButton(withTitle: "好")
         alert.runModal()
     }

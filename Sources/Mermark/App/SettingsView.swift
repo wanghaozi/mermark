@@ -97,7 +97,7 @@ struct SettingsView: View {
             }
 
             Section("软件更新") {
-                LabeledContent("当前版本", value: versionDisplayString)
+                LabeledContent("当前版本", value: updateManager.versionDisplayString)
 
                 Toggle("启动时自动检查更新", isOn: $updateManager.automaticChecksEnabled)
 
@@ -140,15 +140,6 @@ struct SettingsView: View {
             ThirdPartyNoticesSheet(content: loadThirdPartyNotices())
                 .preferredColorScheme(themeManager.preferredColorScheme)
         }
-    }
-
-    private var versionDisplayString: String {
-        let version = updateManager.currentVersionString
-        let build = updateManager.currentBuildString
-        if build.isEmpty {
-            return "v\(version)"
-        }
-        return "v\(version) (\(build))"
     }
 
     @ViewBuilder

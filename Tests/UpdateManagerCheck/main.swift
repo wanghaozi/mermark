@@ -286,6 +286,36 @@ struct UpdateManagerCheck {
             require(false, "expected .failed status for HTTP 404")
         }
 
+        // Build architecture resolution & version formatting.
+        require(BuildArchitecture.resolve(bundleValue: "arm64", runtime: .x86_64) == .arm64, "resolve arm64")
+        require(BuildArchitecture.resolve(bundleValue: "x86_64", runtime: .arm64) == .x86_64, "resolve x86_64")
+        require(BuildArchitecture.resolve(bundleValue: "UNIVERSAL", runtime: .x86_64) == .universal, "resolve UNIVERSAL case-insensitively")
+        require(BuildArchitecture.resolve(bundleValue: nil, runtime: .arm64) == .arm64, "nil fallback arm64")
+        require(BuildArchitecture.resolve(bundleValue: nil, runtime: .x86_64) == .x86_64, "nil fallback x86_64")
+        require(
+            BuildArchitecture.formatVersionDisplay(version: "0.3.3", build: "11", architecture: .arm64) == "v0.3.3 (11) · Apple Silicon (arm64)",
+            "formatVersionDisplay with build"
+        )
+        require(
+            BuildArchitecture.formatVersionDisplay(version: "0.3.3", build: "", architecture: .universal) == "v0.3.3 · Universal (arm64 + x86_64)",
+            "formatVersionDisplay without build"
+        )
+        require(BuildArchitecture.aboutVersionLine(build: "11", architecture: .x86_64) == "11 · x86_64", "aboutVersionLine with build")
+        require(BuildArchitecture.aboutVersionLine(build: "", architecture: .universal) == "universal", "aboutVersionLine without build")
+
+        let archManager = UpdateManager(
+            defaults: defaults,
+            architecture: .arm64,
+            currentVersionProvider: { "0.3.3" },
+            currentBuildProvider: { "11" },
+            buildArchitectureProvider: { .universal },
+            nowProvider: { clock.now },
+            fetcher: { _ in throw URLError(.badURL) }
+        )
+        require(archManager.currentBuildArchitecture == .universal, "manager build architecture")
+        require(archManager.versionDisplayString == "v0.3.3 (11) · Universal (arm64 + x86_64)", "manager versionDisplayString")
+        require(archManager.aboutVersionField == "11 · universal", "manager aboutVersionField")
+
         print("Update manager checks passed.")
     }
 }

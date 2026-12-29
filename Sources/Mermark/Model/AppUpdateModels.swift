@@ -112,6 +112,49 @@ struct SemanticVersion: Equatable, Comparable, Sendable, CustomStringConvertible
     }
 }
 
+enum BuildArchitecture: String, Equatable, Sendable {
+    case arm64
+    case x86_64
+    case universal
+
+    var shortLabel: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .arm64:
+            return "Apple Silicon (arm64)"
+        case .x86_64:
+            return "Intel (x86_64)"
+        case .universal:
+            return "Universal (arm64 + x86_64)"
+        }
+    }
+
+    static func resolve(bundleValue: String?, runtime: AppArchitecture = .current) -> BuildArchitecture {
+        let normalized = bundleValue?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased() ?? ""
+        if let matched = BuildArchitecture(rawValue: normalized) {
+            return matched
+        }
+        return runtime == .arm64 ? .arm64 : .x86_64
+    }
+
+    static func formatVersionDisplay(version: String, build: String, architecture: BuildArchitecture) -> String {
+        if build.isEmpty {
+            return "v\(version) · \(architecture.displayName)"
+        }
+        return "v\(version) (\(build)) · \(architecture.displayName)"
+    }
+
+    static func aboutVersionLine(build: String, architecture: BuildArchitecture) -> String {
+        if build.isEmpty {
+            return architecture.shortLabel
+        }
+        return "\(build) · \(architecture.shortLabel)"
+    }
+}
+
 enum AppArchitecture: String, Sendable {
     case arm64
     case x86_64

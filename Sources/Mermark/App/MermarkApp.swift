@@ -96,7 +96,13 @@ struct MermarkApp: App {
                 }
             }
 
-            CommandGroup(after: .appInfo) {
+            CommandGroup(replacing: .appInfo) {
+                Button("关于 Mermark") {
+                    NSApp.orderFrontStandardAboutPanel(options: [
+                        .applicationVersion: updateManager.currentVersionString,
+                        .version: updateManager.aboutVersionField
+                    ])
+                }
                 Button("检查更新…") {
                     Task { @MainActor in
                         await updateManager.checkForUpdatesManually(presentAlerts: true)

@@ -4,6 +4,14 @@
 
 ## [Unreleased]
 
+## [0.3.4] - 2026-12-30
+
+### Changed
+
+- 三架构发布压缩包（`Mermark-<version>-macos-{arm64,x86_64,universal}.zip`）文件名保留版本与架构标识，解压后统一为 `Mermark.app`，不再携带架构后缀。
+- 构建架构信息（`arm64` / `x86_64` / `universal`）写入应用包 `Info.plist`，并在「关于 Mermark」、「设置 → 软件更新」、更新提示弹窗及 Finder「显示简介」中完整展示。
+- 版本号升级至 `0.3.4`（Build `12`）。
+
 ## [0.3.3] - 2026-12-29
 
 ### Added
