@@ -52,27 +52,26 @@ jobs:
               echo ""
               echo "本次发布版本为 ${TAG_NAME}，详细改动请查看仓库提交记录。"
             fi
-            cat <<'EOF'
-
-## 下载与安装说明
-
-请根据你的 Mac 芯片架构选择对应的压缩包：
-
-- **Apple Silicon（M1/M2/M3/M4）**：`Mermark-<version>-macos-arm64.zip`
-- **Intel Mac**：`Mermark-<version>-macos-x86_64.zip`
-- **通用版（兼容两种芯片）**：`Mermark-<version>-macos-universal.zip`
-
-校验值见 `SHA256SUMS.txt`。
-
-> 当前版本使用 **ad-hoc 签名**。首次打开时若系统提示“无法验证开发者”或“已损坏”，请将 `Mermark.app` 拖入 `/Applications` 后在终端执行：
->
-> ```bash
-> xattr -dr com.apple.quarantine /Applications/Mermark.app
-> ```
->
-> 或前往「系统设置 → 隐私与安全性」点击「仍要打开」。
-EOF
-          } | sed "s/<version>/${VERSION}/g" > "${NOTES_FILE}"
+            printf '%s\n' \
+              "" \
+              "## 下载与安装说明" \
+              "" \
+              "请根据你的 Mac 芯片架构选择对应的压缩包：" \
+              "" \
+              "- **Apple Silicon（M1/M2/M3/M4）**：\`Mermark-${VERSION}-macos-arm64.zip\`" \
+              "- **Intel Mac**：\`Mermark-${VERSION}-macos-x86_64.zip\`" \
+              "- **通用版（兼容两种芯片）**：\`Mermark-${VERSION}-macos-universal.zip\`" \
+              "" \
+              "校验值见 \`SHA256SUMS.txt\`。" \
+              "" \
+              "> 当前版本使用 **ad-hoc 签名**。首次打开时若系统提示“无法验证开发者”或“已损坏”，请将 \`Mermark.app\` 拖入 \`/Applications\` 后在终端执行：" \
+              ">" \
+              "> \`\`\`bash" \
+              "> xattr -dr com.apple.quarantine /Applications/Mermark.app" \
+              "> \`\`\`" \
+              ">" \
+              "> 或前往「系统设置 → 隐私与安全性」点击「仍要打开」。"
+          } > "${NOTES_FILE}"
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
