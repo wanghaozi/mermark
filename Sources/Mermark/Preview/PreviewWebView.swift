@@ -14,6 +14,7 @@ struct PreviewWebView: NSViewRepresentable {
     let baseDirectory: URL?
     let fontSize: Double
     var theme: AppTheme = .githubLight
+    var mermaidStyle: MermaidDiagramStyle = .cleanCard
     var isThemePreview: Bool = false
     let controller: PreviewController
     let isScrollSyncEnabled: Bool
@@ -38,6 +39,7 @@ struct PreviewWebView: NSViewRepresentable {
         context.coordinator.requestPreview(document, baseDirectory: baseDirectory)
         context.coordinator.pendingFontSize = fontSize
         context.coordinator.pendingTheme = theme
+        context.coordinator.pendingMermaidStyle = mermaidStyle
         context.coordinator.pendingThemeIsPreview = isThemePreview
         context.coordinator.setScrollSyncEnabled(isScrollSyncEnabled)
         context.coordinator.onSourceScroll = onSourceScroll
@@ -65,7 +67,9 @@ struct PreviewWebView: NSViewRepresentable {
         }
 
         let themeChanged = context.coordinator.pendingTheme.id != theme.id
+        let styleChanged = context.coordinator.pendingMermaidStyle != mermaidStyle
         context.coordinator.pendingTheme = theme
+        context.coordinator.pendingMermaidStyle = mermaidStyle
         context.coordinator.pendingThemeIsPreview = isThemePreview
 
         context.coordinator.setScrollSyncEnabled(isScrollSyncEnabled)
@@ -74,8 +78,8 @@ struct PreviewWebView: NSViewRepresentable {
         if fontSizeChanged {
             context.coordinator.applyFontSize(fontSize)
         }
-        if themeChanged || context.coordinator.appliedThemeID != theme.id {
-            context.coordinator.applyTheme(theme, isPreview: isThemePreview)
+        if themeChanged || styleChanged || context.coordinator.appliedThemeID != theme.id || context.coordinator.appliedMermaidStyle != mermaidStyle {
+            context.coordinator.applyTheme(theme, mermaidStyle: mermaidStyle, isPreview: isThemePreview)
         }
         context.coordinator.applyDiagramGrid(showsDiagramGrid)
     }
@@ -103,8 +107,10 @@ struct PreviewWebView: NSViewRepresentable {
         var pendingBaseDirectory: URL?
         var pendingFontSize: Double = 13
         var pendingTheme: AppTheme = .githubLight
+        var pendingMermaidStyle: MermaidDiagramStyle = .cleanCard
         var pendingThemeIsPreview = false
         var appliedThemeID: AppThemeID?
+        var appliedMermaidStyle: MermaidDiagramStyle?
         private var currentNavigation: WKNavigation?
         private var isReady: Bool { renderQueue.isReady }
         private(set) var isScrollSyncEnabled = false
@@ -175,7 +181,8 @@ struct PreviewWebView: NSViewRepresentable {
             applyScrollSync()
             applyFontSize(pendingFontSize)
             appliedThemeID = nil
-            applyTheme(pendingTheme, isPreview: pendingThemeIsPreview)
+            appliedMermaidStyle = nil
+            applyTheme(pendingTheme, mermaidStyle: pendingMermaidStyle, isPreview: pendingThemeIsPreview)
             appliedDiagramGrid = nil
             applyDiagramGrid(showsDiagramGrid.wrappedValue)
         }
@@ -216,16 +223,17 @@ struct PreviewWebView: NSViewRepresentable {
             }
         }
 
-        func applyTheme(_ theme: AppTheme, isPreview: Bool) {
+        func applyTheme(_ theme: AppTheme, mermaidStyle: MermaidDiagramStyle, isPreview: Bool) {
             controller.diagramOverlay?.setTheme(theme)
-            guard let webView, isReady, appliedThemeID != theme.id else { return }
+            guard let webView, isReady, appliedThemeID != theme.id || appliedMermaidStyle != mermaidStyle else { return }
             appliedThemeID = theme.id
+            appliedMermaidStyle = mermaidStyle
             Task { @MainActor [weak webView] in
                 guard let webView else { return }
                 do {
                     _ = try await webView.callAsyncJavaScript(
                         "window.mermarkSetTheme?.(theme, { isPreview })",
-                        arguments: ["theme": theme.previewPayload, "isPreview": isPreview],
+                        arguments: ["theme": theme.previewPayload(mermaidStyle: mermaidStyle), "isPreview": isPreview],
                         in: nil,
                         contentWorld: .page
                     )

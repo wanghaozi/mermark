@@ -235,6 +235,7 @@ struct EditorWindow: View {
                 baseDirectory: baseDirectory,
                 fontSize: fontManager.editorFontSize,
                 theme: activeTheme,
+                mermaidStyle: themeManager.mermaidStyle,
                 isThemePreview: themeManager.isPreviewing,
                 controller: previewController,
                 isScrollSyncEnabled: layoutStore.viewMode == .split,

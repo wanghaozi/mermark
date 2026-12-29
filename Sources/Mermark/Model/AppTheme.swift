@@ -89,21 +89,60 @@ struct EditorSyntaxPalette: Equatable, Sendable {
     let table: ThemeRGB
 }
 
+enum MermaidDiagramStyle: String, CaseIterable, Identifiable, Sendable {
+    case cleanCard = "clean-card"
+    case softBlue = "soft-blue"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .cleanCard: "清爽卡片"
+        case .softBlue: "清爽浅蓝"
+        }
+    }
+
+    var subtitle: String {
+        switch self {
+        case .cleanCard: "白底细框 · 清爽文档风"
+        case .softBlue: "浅蓝填充 · 层次分明"
+        }
+    }
+}
+
 struct MermaidThemePalette: Equatable, Sendable {
     let mermaidBaseTheme: String
+    let background: ThemeRGB
     let mainBkg: ThemeRGB
     let textColor: ThemeRGB
     let nodeBorder: ThemeRGB
+    let secondaryBkg: ThemeRGB
+    let secondaryBorder: ThemeRGB
+    let clusterBkg: ThemeRGB
+    let clusterBorder: ThemeRGB
+    let noteBkg: ThemeRGB
+    let noteBorder: ThemeRGB
+    let noteText: ThemeRGB
     let lineColor: ThemeRGB
+    let actorLineColor: ThemeRGB
     let edgeLabelBackground: ThemeRGB
 
     var payload: [String: String] {
         [
             "theme": mermaidBaseTheme,
+            "background": background.hexString,
             "mainBkg": mainBkg.hexString,
             "textColor": textColor.hexString,
             "nodeBorder": nodeBorder.hexString,
+            "secondaryBkg": secondaryBkg.hexString,
+            "secondaryBorder": secondaryBorder.hexString,
+            "clusterBkg": clusterBkg.hexString,
+            "clusterBorder": clusterBorder.hexString,
+            "noteBkg": noteBkg.hexString,
+            "noteBorder": noteBorder.hexString,
+            "noteText": noteText.hexString,
             "lineColor": lineColor.hexString,
+            "actorLineColor": actorLineColor.hexString,
             "edgeLabelBackground": edgeLabelBackground.hexString
         ]
     }
@@ -132,12 +171,62 @@ struct AppTheme: Equatable, Identifiable, Sendable {
     let syntax: EditorSyntaxPalette
     let mermaid: MermaidThemePalette
 
-    var previewPayload: [String: Any] {
+    func mermaidPalette(for style: MermaidDiagramStyle) -> MermaidThemePalette {
+        switch style {
+        case .cleanCard:
+            return mermaid
+        case .softBlue:
+            if isDark {
+                return MermaidThemePalette(
+                    mermaidBaseTheme: "base",
+                    background: canvas,
+                    mainBkg: ThemeRGB(hex: 0x162436),
+                    textColor: ThemeRGB(hex: 0xe2e8f0),
+                    nodeBorder: ThemeRGB(hex: 0x4c8bf5),
+                    secondaryBkg: ThemeRGB(hex: 0x1c2f47),
+                    secondaryBorder: ThemeRGB(hex: 0x3b82f6),
+                    clusterBkg: ThemeRGB(hex: 0x111a27),
+                    clusterBorder: ThemeRGB(hex: 0x29405e),
+                    noteBkg: ThemeRGB(hex: 0x192c44),
+                    noteBorder: ThemeRGB(hex: 0x3869a4),
+                    noteText: ThemeRGB(hex: 0xbae6fd),
+                    lineColor: ThemeRGB(hex: 0x7aa2d4),
+                    actorLineColor: ThemeRGB(hex: 0x3b577c),
+                    edgeLabelBackground: canvas
+                )
+            } else {
+                return MermaidThemePalette(
+                    mermaidBaseTheme: "base",
+                    background: canvas,
+                    mainBkg: ThemeRGB(hex: 0xeff6ff),
+                    textColor: ThemeRGB(hex: 0x1e3a5f),
+                    nodeBorder: ThemeRGB(hex: 0x60a5fa),
+                    secondaryBkg: ThemeRGB(hex: 0xf0f9ff),
+                    secondaryBorder: ThemeRGB(hex: 0x93c5fd),
+                    clusterBkg: ThemeRGB(hex: 0xf8fafc),
+                    clusterBorder: ThemeRGB(hex: 0xbfdbfe),
+                    noteBkg: ThemeRGB(hex: 0xe0f2fe),
+                    noteBorder: ThemeRGB(hex: 0x7dd3fc),
+                    noteText: ThemeRGB(hex: 0x0c4a6e),
+                    lineColor: ThemeRGB(hex: 0x475569),
+                    actorLineColor: ThemeRGB(hex: 0x93c5fd),
+                    edgeLabelBackground: canvas
+                )
+            }
+        }
+    }
+
+    func previewPayload(mermaidStyle: MermaidDiagramStyle = .cleanCard) -> [String: Any] {
         [
             "id": id.rawValue,
             "isDark": isDark,
-            "mermaid": mermaid.payload
+            "mermaidStyle": mermaidStyle.rawValue,
+            "mermaid": mermaidPalette(for: mermaidStyle).payload
         ]
+    }
+
+    var previewPayload: [String: Any] {
+        previewPayload(mermaidStyle: .cleanCard)
     }
 
     static let lightThemes: [AppTheme] = AppThemeID.lightThemes.map { theme(for: $0) }
@@ -188,12 +277,21 @@ struct AppTheme: Equatable, Identifiable, Sendable {
             table: ThemeRGB(hex: 0x00737a)
         ),
         mermaid: MermaidThemePalette(
-            mermaidBaseTheme: "default",
-            mainBkg: ThemeRGB(hex: 0xedf5f5),
-            textColor: ThemeRGB(hex: 0x15373e),
-            nodeBorder: ThemeRGB(hex: 0x719a9f),
-            lineColor: ThemeRGB(hex: 0x576e78),
-            edgeLabelBackground: ThemeRGB(hex: 0xf6f9fa)
+            mermaidBaseTheme: "base",
+            background: ThemeRGB(hex: 0xffffff),
+            mainBkg: ThemeRGB(hex: 0xffffff),
+            textColor: ThemeRGB(hex: 0x0f172a),
+            nodeBorder: ThemeRGB(hex: 0xcbd5e1),
+            secondaryBkg: ThemeRGB(hex: 0xf8fafc),
+            secondaryBorder: ThemeRGB(hex: 0xcbd5e1),
+            clusterBkg: ThemeRGB(hex: 0xf8fafc),
+            clusterBorder: ThemeRGB(hex: 0xcbd5e1),
+            noteBkg: ThemeRGB(hex: 0xf1f5f9),
+            noteBorder: ThemeRGB(hex: 0xcbd5e1),
+            noteText: ThemeRGB(hex: 0x334155),
+            lineColor: ThemeRGB(hex: 0x64748b),
+            actorLineColor: ThemeRGB(hex: 0xcbd5e1),
+            edgeLabelBackground: ThemeRGB(hex: 0xffffff)
         )
     )
 
@@ -226,11 +324,20 @@ struct AppTheme: Equatable, Identifiable, Sendable {
             table: ThemeRGB(hex: 0x2f6b64)
         ),
         mermaid: MermaidThemePalette(
-            mermaidBaseTheme: "default",
-            mainBkg: ThemeRGB(hex: 0xf2eadb),
+            mermaidBaseTheme: "base",
+            background: ThemeRGB(hex: 0xf9f6ef),
+            mainBkg: ThemeRGB(hex: 0xfffdf9),
             textColor: ThemeRGB(hex: 0x2d2822),
-            nodeBorder: ThemeRGB(hex: 0xb89f7d),
-            lineColor: ThemeRGB(hex: 0x7a6855),
+            nodeBorder: ThemeRGB(hex: 0xd4c6ae),
+            secondaryBkg: ThemeRGB(hex: 0xf4efe4),
+            secondaryBorder: ThemeRGB(hex: 0xd4c6ae),
+            clusterBkg: ThemeRGB(hex: 0xf3ede0),
+            clusterBorder: ThemeRGB(hex: 0xd8ccb8),
+            noteBkg: ThemeRGB(hex: 0xefe8d8),
+            noteBorder: ThemeRGB(hex: 0xcbbba0),
+            noteText: ThemeRGB(hex: 0x4a4035),
+            lineColor: ThemeRGB(hex: 0x847462),
+            actorLineColor: ThemeRGB(hex: 0xcfc2ad),
             edgeLabelBackground: ThemeRGB(hex: 0xf9f6ef)
         )
     )
@@ -264,11 +371,20 @@ struct AppTheme: Equatable, Identifiable, Sendable {
             table: ThemeRGB(hex: 0x1f6e73)
         ),
         mermaid: MermaidThemePalette(
-            mermaidBaseTheme: "default",
-            mainBkg: ThemeRGB(hex: 0xe4f0e8),
+            mermaidBaseTheme: "base",
+            background: ThemeRGB(hex: 0xf3f7f4),
+            mainBkg: ThemeRGB(hex: 0xfbfdfb),
             textColor: ThemeRGB(hex: 0x1f2d26),
-            nodeBorder: ThemeRGB(hex: 0x6fa188),
-            lineColor: ThemeRGB(hex: 0x4f7361),
+            nodeBorder: ThemeRGB(hex: 0xb5cec0),
+            secondaryBkg: ThemeRGB(hex: 0xedf4ef),
+            secondaryBorder: ThemeRGB(hex: 0xb5cec0),
+            clusterBkg: ThemeRGB(hex: 0xeaf2ec),
+            clusterBorder: ThemeRGB(hex: 0xc1d6ca),
+            noteBkg: ThemeRGB(hex: 0xe5efe8),
+            noteBorder: ThemeRGB(hex: 0xaec8b9),
+            noteText: ThemeRGB(hex: 0x2e463b),
+            lineColor: ThemeRGB(hex: 0x5c7a6b),
+            actorLineColor: ThemeRGB(hex: 0xbdd2c6),
             edgeLabelBackground: ThemeRGB(hex: 0xf3f7f4)
         )
     )
@@ -302,11 +418,20 @@ struct AppTheme: Equatable, Identifiable, Sendable {
             table: ThemeRGB(hex: 0x126b7a)
         ),
         mermaid: MermaidThemePalette(
-            mermaidBaseTheme: "default",
-            mainBkg: ThemeRGB(hex: 0xe9f0fa),
-            textColor: ThemeRGB(hex: 0x222934),
-            nodeBorder: ThemeRGB(hex: 0x7e9cc4),
-            lineColor: ThemeRGB(hex: 0x5b718f),
+            mermaidBaseTheme: "base",
+            background: ThemeRGB(hex: 0xf6f8fb),
+            mainBkg: ThemeRGB(hex: 0xffffff),
+            textColor: ThemeRGB(hex: 0x1e293b),
+            nodeBorder: ThemeRGB(hex: 0xcbd5e1),
+            secondaryBkg: ThemeRGB(hex: 0xf1f5f9),
+            secondaryBorder: ThemeRGB(hex: 0xcbd5e1),
+            clusterBkg: ThemeRGB(hex: 0xeff3f8),
+            clusterBorder: ThemeRGB(hex: 0xcfd9e6),
+            noteBkg: ThemeRGB(hex: 0xeaf0f7),
+            noteBorder: ThemeRGB(hex: 0xbfd0e4),
+            noteText: ThemeRGB(hex: 0x334155),
+            lineColor: ThemeRGB(hex: 0x64748b),
+            actorLineColor: ThemeRGB(hex: 0xcbd5e1),
             edgeLabelBackground: ThemeRGB(hex: 0xf6f8fb)
         )
     )
@@ -340,11 +465,20 @@ struct AppTheme: Equatable, Identifiable, Sendable {
             table: ThemeRGB(hex: 0x24636b)
         ),
         mermaid: MermaidThemePalette(
-            mermaidBaseTheme: "default",
-            mainBkg: ThemeRGB(hex: 0xf3efe6),
+            mermaidBaseTheme: "base",
+            background: ThemeRGB(hex: 0xfcfaf5),
+            mainBkg: ThemeRGB(hex: 0xffffff),
             textColor: ThemeRGB(hex: 0x1d1c1a),
-            nodeBorder: ThemeRGB(hex: 0x9d9585),
-            lineColor: ThemeRGB(hex: 0x6d675c),
+            nodeBorder: ThemeRGB(hex: 0xd6cfc2),
+            secondaryBkg: ThemeRGB(hex: 0xf6f2ea),
+            secondaryBorder: ThemeRGB(hex: 0xd6cfc2),
+            clusterBkg: ThemeRGB(hex: 0xf5f1e8),
+            clusterBorder: ThemeRGB(hex: 0xdcd5c8),
+            noteBkg: ThemeRGB(hex: 0xf1ece2),
+            noteBorder: ThemeRGB(hex: 0xccc4b5),
+            noteText: ThemeRGB(hex: 0x3c3832),
+            lineColor: ThemeRGB(hex: 0x736d62),
+            actorLineColor: ThemeRGB(hex: 0xd1cabd),
             edgeLabelBackground: ThemeRGB(hex: 0xfcfaf5)
         )
     )
@@ -378,12 +512,21 @@ struct AppTheme: Equatable, Identifiable, Sendable {
             table: ThemeRGB(hex: 0x59d1d9)
         ),
         mermaid: MermaidThemePalette(
-            mermaidBaseTheme: "dark",
-            mainBkg: ThemeRGB(hex: 0x203740),
-            textColor: ThemeRGB(hex: 0xedf5f6),
-            nodeBorder: ThemeRGB(hex: 0x739ba2),
-            lineColor: ThemeRGB(hex: 0xa1b8c2),
-            edgeLabelBackground: ThemeRGB(hex: 0x18242c)
+            mermaidBaseTheme: "base",
+            background: ThemeRGB(hex: 0x0d1117),
+            mainBkg: ThemeRGB(hex: 0x161b22),
+            textColor: ThemeRGB(hex: 0xe6edf3),
+            nodeBorder: ThemeRGB(hex: 0x3d444d),
+            secondaryBkg: ThemeRGB(hex: 0x1c2128),
+            secondaryBorder: ThemeRGB(hex: 0x3d444d),
+            clusterBkg: ThemeRGB(hex: 0x12171e),
+            clusterBorder: ThemeRGB(hex: 0x30363d),
+            noteBkg: ThemeRGB(hex: 0x1c232d),
+            noteBorder: ThemeRGB(hex: 0x3d444d),
+            noteText: ThemeRGB(hex: 0xc9d1d9),
+            lineColor: ThemeRGB(hex: 0x8b949e),
+            actorLineColor: ThemeRGB(hex: 0x3d444d),
+            edgeLabelBackground: ThemeRGB(hex: 0x0d1117)
         )
     )
 
@@ -416,12 +559,21 @@ struct AppTheme: Equatable, Identifiable, Sendable {
             table: ThemeRGB(hex: 0x7ac2ba)
         ),
         mermaid: MermaidThemePalette(
-            mermaidBaseTheme: "dark",
-            mainBkg: ThemeRGB(hex: 0x29241f),
+            mermaidBaseTheme: "base",
+            background: ThemeRGB(hex: 0x1a1917),
+            mainBkg: ThemeRGB(hex: 0x24211d),
             textColor: ThemeRGB(hex: 0xe6dfd4),
-            nodeBorder: ThemeRGB(hex: 0x9e866c),
-            lineColor: ThemeRGB(hex: 0xb0a08d),
-            edgeLabelBackground: ThemeRGB(hex: 0x1f1d1a)
+            nodeBorder: ThemeRGB(hex: 0x4b433a),
+            secondaryBkg: ThemeRGB(hex: 0x2b2722),
+            secondaryBorder: ThemeRGB(hex: 0x4b433a),
+            clusterBkg: ThemeRGB(hex: 0x1f1d1a),
+            clusterBorder: ThemeRGB(hex: 0x3c362f),
+            noteBkg: ThemeRGB(hex: 0x2a2621),
+            noteBorder: ThemeRGB(hex: 0x52483e),
+            noteText: ThemeRGB(hex: 0xd2c8ba),
+            lineColor: ThemeRGB(hex: 0x9e9384),
+            actorLineColor: ThemeRGB(hex: 0x494239),
+            edgeLabelBackground: ThemeRGB(hex: 0x1a1917)
         )
     )
 
@@ -454,12 +606,21 @@ struct AppTheme: Equatable, Identifiable, Sendable {
             table: ThemeRGB(hex: 0x67c9d4)
         ),
         mermaid: MermaidThemePalette(
-            mermaidBaseTheme: "dark",
-            mainBkg: ThemeRGB(hex: 0x1d2d30),
+            mermaidBaseTheme: "base",
+            background: ThemeRGB(hex: 0x131a1d),
+            mainBkg: ThemeRGB(hex: 0x1b2529),
             textColor: ThemeRGB(hex: 0xddeae8),
-            nodeBorder: ThemeRGB(hex: 0x5c8c85),
-            lineColor: ThemeRGB(hex: 0x89aca8),
-            edgeLabelBackground: ThemeRGB(hex: 0x162024)
+            nodeBorder: ThemeRGB(hex: 0x395058),
+            secondaryBkg: ThemeRGB(hex: 0x202d32),
+            secondaryBorder: ThemeRGB(hex: 0x395058),
+            clusterBkg: ThemeRGB(hex: 0x162024),
+            clusterBorder: ThemeRGB(hex: 0x2e4047),
+            noteBkg: ThemeRGB(hex: 0x1e2b30),
+            noteBorder: ThemeRGB(hex: 0x3d5760),
+            noteText: ThemeRGB(hex: 0xc2d6d3),
+            lineColor: ThemeRGB(hex: 0x81a19e),
+            actorLineColor: ThemeRGB(hex: 0x364b52),
+            edgeLabelBackground: ThemeRGB(hex: 0x131a1d)
         )
     )
 
@@ -492,11 +653,20 @@ struct AppTheme: Equatable, Identifiable, Sendable {
             table: ThemeRGB(hex: 0x8fbcbb)
         ),
         mermaid: MermaidThemePalette(
-            mermaidBaseTheme: "dark",
+            mermaidBaseTheme: "base",
+            background: ThemeRGB(hex: 0x2e3440),
             mainBkg: ThemeRGB(hex: 0x3b4252),
             textColor: ThemeRGB(hex: 0xeceff4),
-            nodeBorder: ThemeRGB(hex: 0x81a1c1),
-            lineColor: ThemeRGB(hex: 0x9ab0c7),
+            nodeBorder: ThemeRGB(hex: 0x56627a),
+            secondaryBkg: ThemeRGB(hex: 0x434c5e),
+            secondaryBorder: ThemeRGB(hex: 0x56627a),
+            clusterBkg: ThemeRGB(hex: 0x343b48),
+            clusterBorder: ThemeRGB(hex: 0x4c566a),
+            noteBkg: ThemeRGB(hex: 0x3e4657),
+            noteBorder: ThemeRGB(hex: 0x5e6c87),
+            noteText: ThemeRGB(hex: 0xd8dee9),
+            lineColor: ThemeRGB(hex: 0x94a6be),
+            actorLineColor: ThemeRGB(hex: 0x546078),
             edgeLabelBackground: ThemeRGB(hex: 0x2e3440)
         )
     )
@@ -530,11 +700,20 @@ struct AppTheme: Equatable, Identifiable, Sendable {
             table: ThemeRGB(hex: 0x66d1d9)
         ),
         mermaid: MermaidThemePalette(
-            mermaidBaseTheme: "dark",
-            mainBkg: ThemeRGB(hex: 0x2c3540),
+            mermaidBaseTheme: "base",
+            background: ThemeRGB(hex: 0x22272e),
+            mainBkg: ThemeRGB(hex: 0x2b313a),
             textColor: ThemeRGB(hex: 0xcdd9e5),
-            nodeBorder: ThemeRGB(hex: 0x6d839b),
-            lineColor: ThemeRGB(hex: 0x94a5b8),
+            nodeBorder: ThemeRGB(hex: 0x4b5563),
+            secondaryBkg: ThemeRGB(hex: 0x323944),
+            secondaryBorder: ThemeRGB(hex: 0x4b5563),
+            clusterBkg: ThemeRGB(hex: 0x272d35),
+            clusterBorder: ThemeRGB(hex: 0x404854),
+            noteBkg: ThemeRGB(hex: 0x303742),
+            noteBorder: ThemeRGB(hex: 0x4d5866),
+            noteText: ThemeRGB(hex: 0xbac7d5),
+            lineColor: ThemeRGB(hex: 0x8d9aa8),
+            actorLineColor: ThemeRGB(hex: 0x48515e),
             edgeLabelBackground: ThemeRGB(hex: 0x22272e)
         )
     )

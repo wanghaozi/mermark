@@ -10,6 +10,7 @@ final class ThemeManager: ObservableObject {
         static let mode = "theme.mode"
         static let lightTheme = "theme.light"
         static let darkTheme = "theme.dark"
+        static let mermaidStyle = "theme.mermaidStyle"
     }
 
     private static let appleInterfaceThemeChanged = Notification.Name("AppleInterfaceThemeChangedNotification")
@@ -24,6 +25,10 @@ final class ThemeManager: ObservableObject {
 
     @Published var darkThemeID: AppThemeID {
         didSet { defaults.set(darkThemeID.rawValue, forKey: Keys.darkTheme) }
+    }
+
+    @Published var mermaidStyle: MermaidDiagramStyle {
+        didSet { defaults.set(mermaidStyle.rawValue, forKey: Keys.mermaidStyle) }
     }
 
     @Published private(set) var systemIsDark: Bool
@@ -57,6 +62,9 @@ final class ThemeManager: ObservableObject {
         } else {
             darkThemeID = .githubDark
         }
+
+        mermaidStyle = defaults.string(forKey: Keys.mermaidStyle)
+            .flatMap(MermaidDiagramStyle.init(rawValue:)) ?? .cleanCard
 
         self.systemIsDark = systemIsDark ?? Self.readSystemIsDark()
 

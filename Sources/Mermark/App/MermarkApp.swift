@@ -78,6 +78,22 @@ struct MermarkApp: App {
                         }
                     }
                 }
+
+                Divider()
+
+                Section("Mermaid 图表风格") {
+                    ForEach(MermaidDiagramStyle.allCases) { style in
+                        Button {
+                            themeManager.mermaidStyle = style
+                        } label: {
+                            if themeManager.mermaidStyle == style {
+                                Label(style.title, systemImage: "checkmark")
+                            } else {
+                                Text(style.title)
+                            }
+                        }
+                    }
+                }
             }
 
             CommandGroup(after: .appInfo) {

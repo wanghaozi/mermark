@@ -553,5 +553,49 @@ struct PreviewCheck {
         }
         let pdf = try await page.web.pdf(configuration: WKPDFConfiguration())
         try require(PDFDocument(data: pdf)?.pageCount ?? 0 > 0, "a valid diagram prevented PDF generation")
+
+        // Verify subgraph diagrams contain no Mermaid default yellow (#ffffde)
+        // and respond to switching to the soft-blue mermaid style (#eff6ff).
+        let subgraphMD = """
+        ```mermaid
+        flowchart LR
+            subgraph Core["核心流程"]
+                A[输入] --> B[渲染]
+            end
+        ```
+        """
+        try await page.render(subgraphMD, revision: 3)
+        let defaultSVG = try await page.js("return document.querySelector('.diagram-canvas > svg')?.outerHTML || ''") as? String ?? ""
+        try require(!defaultSVG.isEmpty, "subgraph diagram did not render")
+        try require(!defaultSVG.lowercased().contains("#ffffde"), "subgraph diagram still contains default yellow #ffffde")
+
+        let priorBlue = page.count("previewRendered")
+        _ = try await page.js("""
+            mermarkSetTheme({
+              id: 'github-light',
+              isDark: false,
+              mermaidStyle: 'soft-blue',
+              mermaid: {
+                theme: 'base',
+                background: '#ffffff',
+                mainBkg: '#eff6ff',
+                textColor: '#1e3a5f',
+                nodeBorder: '#60a5fa',
+                secondaryBkg: '#f0f9ff',
+                secondaryBorder: '#93c5fd',
+                clusterBkg: '#f8fafc',
+                clusterBorder: '#bfdbfe',
+                noteBkg: '#e0f2fe',
+                noteBorder: '#7dd3fc',
+                noteText: '#0c4a6e',
+                lineColor: '#475569',
+                actorLineColor: '#93c5fd',
+                edgeLabelBackground: '#ffffff'
+              }
+            }, { isPreview: false });
+            """)
+        try await page.waitFor("soft-blue diagram refresh") { page.count("previewRendered") > priorBlue }
+        let blueSVG = try await page.js("return document.querySelector('.diagram-canvas > svg')?.outerHTML || ''") as? String ?? ""
+        try require(blueSVG.lowercased().contains("#eff6ff"), "soft-blue mermaid style did not apply #eff6ff to rendered SVG")
     }
 }

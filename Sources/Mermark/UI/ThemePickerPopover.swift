@@ -38,6 +38,29 @@ struct ThemePickerPopover: View {
                 themes: AppTheme.darkThemes,
                 pairedThemeID: themeManager.darkThemeID
             )
+
+            Divider()
+
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text("Mermaid 图表风格")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Text(themeManager.mermaidStyle.subtitle)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+
+                Picker("Mermaid 图表风格", selection: $themeManager.mermaidStyle) {
+                    ForEach(MermaidDiagramStyle.allCases) { style in
+                        Text(style.title).tag(style)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .controlSize(.small)
+                .labelsHidden()
+            }
         }
         .padding(14)
         .frame(width: 316)

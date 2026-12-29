@@ -31,6 +31,13 @@ struct SettingsView: View {
                     }
                 }
 
+                Picker("Mermaid 图表", selection: $themeManager.mermaidStyle) {
+                    ForEach(MermaidDiagramStyle.allCases) { style in
+                        Text(style.title).tag(style)
+                    }
+                }
+                .pickerStyle(.segmented)
+
                 Text("GitHub 浅色 / GitHub 深色为官方渲染兼容基线；其余皮肤用于本地沉浸阅读与编辑。")
                     .font(.caption)
                     .foregroundStyle(.secondary)

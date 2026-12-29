@@ -92,9 +92,9 @@
     stage.setAttribute('aria-label', stage.getAttribute('aria-label') || '可缩放 Mermaid 图表');
     stage.tabIndex = 0;
 
-    const inset = 16;
-    const controlsHeight = toolbar ? 0 : 42;
-    const scaleLimit = toolbar ? Infinity : 1.25;
+    const inset = 32;
+    const controlsHeight = toolbar ? 0 : 12;
+    const scaleLimit = toolbar ? Infinity : 1.15;
     if (!toolbar) {
       stage.style.aspectRatio = `${size.width + 2 * inset} / ${size.height + 2 * inset + controlsHeight}`;
       stage.style.maxHeight = `min(92vh, ${size.height * scaleLimit + 2 * inset + controlsHeight}px)`;

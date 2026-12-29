@@ -24,12 +24,22 @@ struct ThemeStoreCheck {
         require(compatibleIDs == [.githubLight, .githubDark], "only GitHub Light/Dark should be marked GitHub compatible")
 
         let hexRegex = try! NSRegularExpression(pattern: "^#[0-9a-f]{6}$")
+        let requiredColorKeys = [
+            "background", "mainBkg", "textColor", "nodeBorder",
+            "secondaryBkg", "secondaryBorder", "clusterBkg", "clusterBorder",
+            "noteBkg", "noteBorder", "noteText", "lineColor", "actorLineColor", "edgeLabelBackground"
+        ]
+        let forbiddenYellows: Set<String> = ["#ffffde", "#fff5ad"]
         for theme in AppTheme.allThemes {
-            let mermaid = theme.mermaid.payload
-            for key in ["mainBkg", "textColor", "nodeBorder", "lineColor", "edgeLabelBackground"] {
-                let value = mermaid[key] ?? ""
-                let range = NSRange(location: 0, length: value.utf16.count)
-                require(hexRegex.firstMatch(in: value, range: range) != nil, "invalid hex \(value) for \(theme.id.rawValue).\(key)")
+            for style in MermaidDiagramStyle.allCases {
+                let mermaid = theme.mermaidPalette(for: style).payload
+                require(mermaid["theme"] == "base", "\(theme.id.rawValue).\(style.rawValue) must use base theme")
+                for key in requiredColorKeys {
+                    let value = mermaid[key] ?? ""
+                    let range = NSRange(location: 0, length: value.utf16.count)
+                    require(hexRegex.firstMatch(in: value, range: range) != nil, "invalid hex \(value) for \(theme.id.rawValue).\(style.rawValue).\(key)")
+                    require(!forbiddenYellows.contains(value.lowercased()), "forbidden default yellow \(value) for \(theme.id.rawValue).\(style.rawValue).\(key)")
+                }
             }
         }
 
@@ -43,6 +53,7 @@ struct ThemeStoreCheck {
         require(manager.themeMode == .system, "default mode must be system")
         require(manager.lightThemeID == .githubLight, "default light theme must be github-light")
         require(manager.darkThemeID == .githubDark, "default dark theme must be github-dark")
+        require(manager.mermaidStyle == .cleanCard, "default mermaid style must be clean-card")
         require(manager.activeThemeID == .githubLight, "system light must resolve to github-light")
 
         manager.updateSystemAppearance(isDark: true)
@@ -79,10 +90,13 @@ struct ThemeStoreCheck {
         require(manager.themeMode == .light, "toggleLightDark from dark should switch to light")
         require(manager.activeThemeID == .xuan, "light mode should use paired xuan theme")
 
+        manager.mermaidStyle = .softBlue
+
         let restored = ThemeManager(defaults: defaults, systemIsDark: true, observeSystemAppearance: false)
         require(restored.themeMode == .light, "persisted mode must restore")
         require(restored.lightThemeID == .xuan, "persisted light theme must restore")
         require(restored.darkThemeID == .mo, "persisted dark theme must restore")
+        require(restored.mermaidStyle == .softBlue, "persisted mermaid style must restore")
 
         // 5. Validate syntax highlighter applies custom theme palettes.
         let textView = NSTextView(frame: NSRect(x: 0, y: 0, width: 600, height: 300))
