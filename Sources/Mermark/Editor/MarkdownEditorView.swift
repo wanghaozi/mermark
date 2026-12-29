@@ -400,13 +400,15 @@ struct MarkdownEditorView: NSViewRepresentable {
         // would coalesce its inverse with the previous input method edit.
         private func registerDraft(_ draft: String, with undo: UndoManager) {
             undo.registerUndo(withTarget: self) { editor in
-                guard let view = editor.textView, let manager = view.undoManager,
-                      !view.hasMarkedText() else { return }
-                var doc = editor.parent.document
-                editor.registerDraft(doc.text, with: manager)
-                doc.text = draft
-                editor.parent.document = doc
-                editor.syncDocument()
+                MainActor.assumeIsolated {
+                    guard let view = editor.textView, let manager = view.undoManager,
+                          !view.hasMarkedText() else { return }
+                    var doc = editor.parent.document
+                    editor.registerDraft(doc.text, with: manager)
+                    doc.text = draft
+                    editor.parent.document = doc
+                    editor.syncDocument()
+                }
             }
             undo.setActionName("恢复组字时的文稿")
         }
